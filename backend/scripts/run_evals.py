@@ -1,14 +1,13 @@
-"""CLI runner for Orvian's 24-case Hybrid SQL + Document RAG evaluation suite.
+"""CLI runner for Orvian's 36-case hybrid SQL + document RAG evaluation suite.
 
 Usage (from backend/):
-    # Deterministic zero-cost evaluation in isolated SQLite
-    uv run python -m scripts.run_evals
+    # Deterministic, zero-cost replay of both orchestrators, results table to docs/
+    uv run python -m scripts.run_evals --orchestrator both --markdown ../docs/EVAL_RESULTS.md
 
-    # Live OpenAI evaluation (requires OPENAI_API_KEY in backend/.env)
-    uv run python -m scripts.run_evals --live
-
-    # Save JSON report
-    uv run python -m scripts.run_evals --output-json eval_report.json
+    # Live run on one fixed model (Gemini) with a pause between cases for free-tier limits
+    # (needs GEMINI_API_KEY for chat and OPENAI_API_KEY for the single embedding model)
+    uv run python -m scripts.run_evals --live --provider gemini --orchestrator both \\
+        --pause 6 --markdown ../docs/EVAL_RESULTS_LIVE.md --output-json eval_live.json
 """
 
 import argparse
@@ -30,10 +29,12 @@ from app.ai.embeddings import (
 )
 from app.ai.llm import LLMClient
 from app.ai.providers import build_fallback_client
+from app.ai.runners import OrchestratorName
 from app.config import get_settings
 from app.db.models import Account, Customer, DocumentChunk, Invoice, Payment, PolicyDocument
 from app.db.session import Base
 from app.documents.ingestion import ingest_policy_documents
+from app.evals.report import render_markdown
 from app.evals.runner import EvalSuiteReport, run_evaluation_suite
 
 EVAL_AS_OF = date(2026, 10, 22)
@@ -236,19 +237,23 @@ async def seed_eval_fixture(
 
 
 def format_report_text(report: EvalSuiteReport) -> str:
+    m = report.metrics
     lines = [
         "=" * 86,
-        f"ORVIAN HYBRID SQL + DOCUMENT RAG EVALUATION REPORT (mode={report.mode})",
+        f"ORVIAN EVALUATION (mode={report.mode}, orchestrator={report.orchestrator}, "
+        f"model={report.model or '-'})",
         "=" * 86,
         (
             f"Cases: {report.passed_cases}/{report.total_cases} passed "
-            f"({report.pass_rate_percent:.1f}%) | Failed: {report.failed_cases}"
+            f"({report.pass_rate_percent:.1f}%) | answers {m.correct_answers}/{m.answerable_cases}"
+            f" | citations {m.correct_citations}/{m.citation_cases}"
+            f" | refusals {m.correct_refusals}/{m.refusal_cases}"
+            f" | over-refusals {m.over_refusals}"
         ),
         (
-            f"Latency: {report.total_latency_ms:.1f} ms | "
+            f"Latency p50 {m.p50_latency_ms:.0f} ms / p95 {m.p95_latency_ms:.0f} ms | "
             f"Tokens: {report.total_input_tokens} in / {report.total_output_tokens} out / "
-            f"{report.total_embedding_tokens} emb | "
-            f"Est. Cost: ${report.total_estimated_cost_usd:.5f} USD"
+            f"{report.total_embedding_tokens} emb | Est. cost: ${m.total_cost_usd:.5f}"
         ),
         "-" * 86,
     ]
@@ -257,14 +262,47 @@ def format_report_text(report: EvalSuiteReport) -> str:
         tools_str = ",".join(r.tools_called) or "-"
         cites_str = ",".join(r.citations_returned) or "-"
         lines.append(
-            f"[{badge}] {r.case_id:<8} | {r.category:<24} | status={r.status:<10} "
+            f"[{badge}] {r.case_id:<9} | {r.category:<24} | status={r.status:<13} "
             f"| tools={tools_str} | cites={cites_str}"
         )
-        if not r.passed:
-            for f in r.failures:
-                lines.append(f"       -> FAILURE: {f}")
+        for f in r.failures if not r.passed else []:
+            lines.append(f"       -> FAILURE: {f}")
     lines.append("=" * 86)
     return "\n".join(lines)
+
+
+async def _run_one(
+    orchestrator: OrchestratorName,
+    *,
+    embedder: EmbeddingClient,
+    live_llm: LLMClient | None,
+    max_cosine_distance: float,
+    pause_seconds: float,
+) -> EvalSuiteReport:
+    """Fresh in-memory database per orchestrator so runs cannot influence each other."""
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with session_factory() as session:
+            account_a_id, _ = await seed_eval_fixture(session, embedder)
+            return await run_evaluation_suite(
+                session=session,
+                account_id=account_a_id,
+                as_of=EVAL_AS_OF,
+                embedder=embedder,
+                live_llm=live_llm,
+                max_cosine_distance=max_cosine_distance,
+                orchestrator=orchestrator,
+                pause_seconds=pause_seconds,
+            )
+    finally:
+        await engine.dispose()
 
 
 async def _main(args: argparse.Namespace) -> int:
@@ -273,45 +311,62 @@ async def _main(args: argparse.Namespace) -> int:
     embedder: EmbeddingClient
 
     if args.live:
-        live_llm = build_fallback_client(settings)
+        # Pin one provider so the numbers describe one fixed model (no fallback mid-run).
+        pinned = settings.model_copy(update={"LLM_PROVIDERS": args.provider})
+        live_llm = build_fallback_client(pinned)
         if live_llm is None:
-            print("Error: --live requires an LLM provider key in backend/.env", file=sys.stderr)
+            key = f"{args.provider.upper()}_API_KEY"
+            print(f"Error: --live --provider {args.provider} requires {key}.", file=sys.stderr)
             return 2
         embedder = build_embedding_client(settings)
     else:
         embedder = DeterministicEmbeddingClient(dimensions=settings.EMBEDDING_DIMENSIONS)
 
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+    orchestrators: list[OrchestratorName] = (
+        ["loop", "graph"] if args.orchestrator == "both" else [args.orchestrator]
     )
-    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False, class_=AsyncSession)
+    pause = args.pause if args.pause is not None else (4.0 if args.live else 0.0)
+    reports = []
+    for name in orchestrators:
+        report = await _run_one(
+            name,
+            embedder=embedder,
+            live_llm=live_llm,
+            max_cosine_distance=settings.RAG_MAX_COSINE_DISTANCE,
+            pause_seconds=pause,
+        )
+        print(format_report_text(report))
+        reports.append(report)
 
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-
-        async with session_factory() as session:
-            account_a_id, _ = await seed_eval_fixture(session, embedder)
-            report = await run_evaluation_suite(
-                session=session,
-                account_id=account_a_id,
-                as_of=EVAL_AS_OF,
-                embedder=embedder,
-                live_llm=live_llm,
-                max_cosine_distance=settings.RAG_MAX_COSINE_DISTANCE,
-            )
-    finally:
-        await engine.dispose()
-
-    print(format_report_text(report))
     if args.output_json:
         out_path = Path(args.output_json)
-        out_path.write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
+        out_path.write_text(json.dumps([asdict(r) for r in reports], indent=2), encoding="utf-8")
         print(f"Saved JSON report to {out_path}")
+    if args.markdown:
+        md_path = Path(args.markdown)
+        title = (
+            f"Orvian eval results: live ({reports[0].model or args.provider})"
+            if args.live
+            else "Orvian eval results: deterministic replay"
+        )
+        notes = (
+            [
+                f"Live run against one pinned provider ({args.provider}), "
+                f"{pause:.0f} s pause between cases, as_of {EVAL_AS_OF.isoformat()}.",
+                "Cost = paid-plan list price estimate, even if a free tier served the calls.",
+            ]
+            if args.live
+            else [
+                "Deterministic replay: every case replays scripted model turns through the "
+                "real orchestrator, tools, SQLite database and retriever (offline embedder).",
+                "It verifies the pipeline and guards (citations, abstention, limits, tenant "
+                "isolation, injection). It does not measure model quality; see the live run.",
+            ]
+        )
+        md_path.write_text(render_markdown(reports, title=title, notes=notes), encoding="utf-8")
+        print(f"Saved Markdown report to {md_path}")
 
-    return 0 if report.failed_cases == 0 else 1
+    return 0 if all(r.failed_cases == 0 for r in reports) else 1
 
 
 def main() -> None:
@@ -319,9 +374,28 @@ def main() -> None:
     parser.add_argument(
         "--live",
         action="store_true",
-        help="Use live OpenAI LLM and embeddings (requires OPENAI_API_KEY).",
+        help="Use a live chat model (pinned to --provider) and the configured embedding model.",
+    )
+    parser.add_argument(
+        "--provider",
+        choices=["gemini", "groq", "openai"],
+        default="gemini",
+        help="Provider for --live (one fixed model; no fallback during the run).",
+    )
+    parser.add_argument(
+        "--orchestrator",
+        choices=["loop", "graph", "both"],
+        default="graph",
+        help="Which orchestrator to evaluate; 'both' runs the loop and the LangGraph port.",
+    )
+    parser.add_argument(
+        "--pause",
+        type=float,
+        default=None,
+        help="Seconds between cases (default 4 in live mode, 0 otherwise).",
     )
     parser.add_argument("--output-json", help="Optional file path to write JSON evaluation report.")
+    parser.add_argument("--markdown", help="Optional file path to write a Markdown results table.")
     args = parser.parse_args()
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
