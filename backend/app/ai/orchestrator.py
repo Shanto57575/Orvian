@@ -25,6 +25,7 @@ from app.ai.tools import (
     SQL_BUSINESS_TOOLS,
     TOOLS,
     ToolExecution,
+    ToolSpec,
     execute_tool,
 )
 from app.business.service import BusinessDataService
@@ -217,6 +218,55 @@ def looks_ungrounded(answer: str, executions: Sequence[ToolExecution]) -> bool:
     return False
 
 
+def available_tool_specs(document_service: DocumentRetrievalService | None) -> list[ToolSpec]:
+    """Allowlisted tools for this turn (document search only when a service is bound)."""
+    return [
+        spec
+        for spec in TOOLS.values()
+        if spec.name not in DOCUMENT_RAG_TOOLS or document_service is not None
+    ]
+
+
+def initial_messages(message: str, as_of: date) -> list[ChatMessage]:
+    return [
+        {"role": "system", "content": build_system_prompt(as_of)},
+        {"role": "user", "content": message},
+    ]
+
+
+def exceeds_limits(
+    *,
+    executed_calls: int,
+    requested_calls: int,
+    input_tokens: int,
+    max_tool_calls: int,
+    max_input_tokens: int,
+) -> bool:
+    """True when executing the requested tool calls would break a per-request budget."""
+    return executed_calls + requested_calls > max_tool_calls or input_tokens > max_input_tokens
+
+
+def tool_result_message(call_id: str, execution: ToolExecution) -> ChatMessage:
+    return {
+        "role": "tool",
+        "tool_call_id": call_id,
+        "content": json.dumps(execution.payload, separators=(",", ":")),
+    }
+
+
+def evaluate_final_answer(
+    content: str | None, executions: Sequence[ToolExecution]
+) -> tuple[ChatStatus, str, list[DocumentCitation]]:
+    """Grounding checks on the model's final answer: (status, answer, verified citations)."""
+    raw_answer = (content or "").strip()
+    if not raw_answer:
+        return "ungrounded", EMPTY_ANSWER, []
+    verified_answer, citations = verify_and_extract_citations(raw_answer, executions)
+    if looks_ungrounded(verified_answer, executions):
+        return "ungrounded", UNGROUNDED_ANSWER, []
+    return "ok", verified_answer, citations
+
+
 async def run_chat(
     *,
     llm: LLMClient,
@@ -229,15 +279,8 @@ async def run_chat(
     max_input_tokens: int = 16000,
 ) -> ChatOutcome:
     """Run the bounded tool loop. ``LLMError`` from the client propagates to the caller."""
-    tool_specs = [
-        spec
-        for spec in TOOLS.values()
-        if spec.name not in DOCUMENT_RAG_TOOLS or document_service is not None
-    ]
-    messages: list[ChatMessage] = [
-        {"role": "system", "content": build_system_prompt(as_of)},
-        {"role": "user", "content": message},
-    ]
+    tool_specs = available_tool_specs(document_service)
+    messages = initial_messages(message, as_of)
     outcome = ChatOutcome(answer="", status="ok")
 
     for _ in range(max_iterations):
@@ -245,27 +288,17 @@ async def run_chat(
         record_usage(outcome, response)
 
         if not response.tool_calls:
-            raw_answer = (response.content or "").strip()
-            if not raw_answer:
-                outcome.answer = EMPTY_ANSWER
-                outcome.status = "ungrounded"
-                return outcome
-
-            verified_answer, citations = verify_and_extract_citations(
-                raw_answer, outcome.tool_calls
+            outcome.status, outcome.answer, outcome.citations = evaluate_final_answer(
+                response.content, outcome.tool_calls
             )
-            if looks_ungrounded(verified_answer, outcome.tool_calls):
-                outcome.answer = UNGROUNDED_ANSWER
-                outcome.status = "ungrounded"
-                outcome.citations = []
-            else:
-                outcome.answer = verified_answer
-                outcome.citations = citations
             return outcome
 
-        if (
-            len(outcome.tool_calls) + len(response.tool_calls) > max_tool_calls
-            or outcome.input_tokens > max_input_tokens
+        if exceeds_limits(
+            executed_calls=len(outcome.tool_calls),
+            requested_calls=len(response.tool_calls),
+            input_tokens=outcome.input_tokens,
+            max_tool_calls=max_tool_calls,
+            max_input_tokens=max_input_tokens,
         ):
             break
 
@@ -278,13 +311,7 @@ async def run_chat(
                 document_service=document_service,
             )
             outcome.tool_calls.append(execution)
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.id,
-                    "content": json.dumps(execution.payload, separators=(",", ":")),
-                }
-            )
+            messages.append(tool_result_message(call.id, execution))
 
     outcome.answer = LIMIT_REACHED_ANSWER
     outcome.status = "limit_reached"

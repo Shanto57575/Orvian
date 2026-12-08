@@ -152,6 +152,8 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     OPENAI_API_KEY: str | None = None
     OPENAI_MODEL: str = "gpt-4o-mini"
+    # Which orchestrator answers /chat: "graph" (LangGraph port) or "loop" (original loop).
+    ORCHESTRATOR: Literal["graph", "loop"] = "graph"
     # Exactly one embedding model is used for search; it never falls back. "deterministic"
     # is an offline hashing embedder for tests and zero-cost evals only.
     EMBEDDING_PROVIDER: Literal["openai", "deterministic"] = "openai"
