@@ -25,9 +25,15 @@ export interface DocumentCitation {
 }
 
 export interface ChatUsage {
+  /** Provider that answered after any fallback: gemini | groq | openai. */
+  provider?: string | null
   model: string
   input_tokens: number
   output_tokens: number
+  embedding_tokens?: number
+  latency_ms?: number
+  /** Paid-plan list-price estimate, even when a free tier answered. */
+  estimated_cost_usd?: number
 }
 
 export type ChatResponseStatus =

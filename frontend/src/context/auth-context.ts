@@ -6,6 +6,7 @@ export interface AuthContextType {
   isLoading: boolean
   isAuthenticated: boolean
   isVerified: boolean
+  isDemo: boolean
   login: (credentials: { email: string; password: string }) => Promise<void>
   register: (payload: {
     email: string
@@ -13,6 +14,7 @@ export interface AuthContextType {
     full_name?: string
   }) => Promise<string>
   verifyOtp: (payload: { email: string; otp: string }) => Promise<void>
+  demoLogin: () => Promise<void>
   logout: () => Promise<void>
   logoutAll: () => Promise<void>
   refetchUser: () => Promise<void>

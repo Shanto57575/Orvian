@@ -1,16 +1,6 @@
 import { useEffect, useState } from 'react'
-import { QueryClientProvider, useQuery } from '@tanstack/react-query'
-import {
-  Activity,
-  CheckCircle2,
-  Layers,
-  Lock,
-  LogIn,
-  ShieldCheck,
-  Sparkles,
-  UserCheck,
-  X,
-} from 'lucide-react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { LogIn, ShieldCheck, X } from 'lucide-react'
 import { queryClient } from './lib/queryClient'
 import { AuthProvider } from './context/AuthContext'
 import { useAuth } from './context/useAuth'
@@ -21,68 +11,62 @@ import { ForgotPasswordModal } from './components/auth/ForgotPasswordModal'
 import { ResetPasswordModal } from './components/auth/ResetPasswordModal'
 import { VerifyEmailNotice } from './components/auth/VerifyEmailNotice'
 import { UserMenu } from './components/auth/UserMenu'
-import { ProtectedDemoCard } from './components/auth/ProtectedDemoCard'
+import { TryDemoButton } from './components/auth/TryDemoButton'
+import { ServerStatusBanner } from './components/ServerStatusBanner'
 import { ChatCard } from './components/chat/ChatCard'
 
-interface HealthResponse {
-  status: string
-  project: string
-  environment: string
-  debug: boolean
-}
+const REPO_URL = 'https://github.com/Shanto57575/Orvian'
 
-async function fetchHealth(): Promise<HealthResponse> {
-  const response = await fetch('/api/v1/health')
-  if (!response.ok) {
-    throw new Error(`Health check failed with status ${response.status}`)
-  }
-  return response.json()
-}
+const PIPELINE_STEPS: { title: string; body: string }[] = [
+  {
+    title: 'Agent',
+    body: 'The model (Gemini, then Groq, then OpenAI on rate limits or outages) picks which allowlisted tools to call.',
+  },
+  {
+    title: 'Tools',
+    body: 'Arguments are validated by strict Pydantic models. Queries are fixed, parameterized and read-only, scoped to your account.',
+  },
+  {
+    title: 'Verify',
+    body: 'Citations not actually retrieved are removed; figures with no supporting tool result block the answer.',
+  },
+  {
+    title: 'Respond or abstain',
+    body: 'A grounded answer with citations, or an explicit "I can\u2019t verify that".',
+  },
+]
 
-function StatusCard() {
-  const { data, isPending, isError } = useQuery({
-    queryKey: ['health'],
-    queryFn: fetchHealth,
-  })
-
+function HowItWorks() {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-      <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-          <Activity className="h-5 w-5" />
-        </div>
-        <div>
-          <h3 className="font-semibold text-slate-900">API Health</h3>
-          <p className="text-xs text-slate-500">
-            FastAPI runtime & connection status
-          </p>
-        </div>
-      </div>
-      <div className="mt-4 pt-4 border-t border-slate-100">
-        {isPending ? (
-          <p className="text-xs text-slate-400 animate-pulse">
-            Checking backend status...
-          </p>
-        ) : isError ? (
-          <div className="flex items-center gap-2 text-xs font-medium text-amber-600">
-            <span className="h-2 w-2 rounded-full bg-amber-500" />
-            <span>Backend offline (start FastAPI on port 8000)</span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 text-xs font-medium text-emerald-600">
-            <CheckCircle2 className="h-4 w-4" />
-            <span>
-              Backend Online ({data.project} &middot; {data.environment})
+    <aside className="rounded-2xl border border-slate-200 bg-white p-5">
+      <h2 className="text-sm font-semibold text-slate-900">How it answers</h2>
+      <ol className="mt-3 space-y-3">
+        {PIPELINE_STEPS.map((step, index) => (
+          <li key={step.title} className="flex gap-3">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[10px] font-semibold text-white">
+              {index + 1}
             </span>
-          </div>
-        )}
-      </div>
-    </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-800">
+                {step.title}
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                {step.body}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-4 border-t border-slate-100 pt-3 text-[11px] leading-relaxed text-slate-500">
+        Each answer shows the provider that served it, latency, and what it
+        would cost at paid-plan prices.
+      </p>
+    </aside>
   )
 }
 
 function MainContent() {
-  const { user, isAuthenticated, isVerified } = useAuth()
+  const { user, isAuthenticated } = useAuth()
   const [authView, setAuthView] = useState<'login' | 'register' | 'otp' | null>(
     null,
   )
@@ -113,7 +97,7 @@ function MainContent() {
   }, [])
 
   return (
-    <div className="min-h-screen bg-slate-50/60 text-slate-900 flex flex-col font-sans">
+    <div className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-900">
       {/* Email Verification Banner */}
       <VerifyEmailNotice
         onOpenOtp={() => {
@@ -124,158 +108,68 @@ function MainContent() {
         }}
       />
 
-      {/* Navigation Header */}
+      <ServerStatusBanner />
+
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-sm shadow-xs">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-sm font-bold text-white">
               O
             </div>
-            <span className="font-bold text-lg tracking-tight text-slate-900">
+            <span className="text-base font-bold tracking-tight text-slate-900">
               Orvian
             </span>
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold border border-blue-200">
-              AI Analyst Active
+            <span className="hidden items-center gap-1 text-xs text-slate-500 sm:inline-flex">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              Synthetic Business Data Only
             </span>
           </div>
 
-          <div className="flex items-center gap-4">
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500">
-              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              <span>Synthetic Business Data Only</span>
-            </div>
-
+          <div className="flex items-center gap-2">
             {isAuthenticated ? (
               <UserMenu />
             ) : (
-              <button
-                type="button"
-                onClick={() => setAuthView('login')}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                <span>Sign In</span>
-              </button>
+              <>
+                <TryDemoButton />
+                <button
+                  type="button"
+                  onClick={() => setAuthView('login')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>Sign In</span>
+                </button>
+              </>
             )}
           </div>
         </div>
       </header>
 
-      {/* Main Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-10 flex flex-col gap-8">
-        {/* Welcome Section */}
-        <div className="flex flex-col gap-2 max-w-3xl">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-blue-600">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Secure Authentication & Session Management</span>
-          </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-5 py-8">
+        <div className="max-w-3xl">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
             Synthetic Business Data Assistant
           </h1>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Production-oriented authentication architecture with Argon2id
-            password hashing, mandatory email verification, Google OAuth2
-            integration, HttpOnly session cookies, CSRF double-submit
-            protection, and backend-enforced route authorization.
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Ask about invoices, customers and company policy. Orvian answers
+            from read-only database tools and policy documents, cites its
+            sources, and says when it does not know.
           </p>
         </div>
 
-        {/* Feature Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          <StatusCard />
-
-          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-                <UserCheck className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-900">Account Status</h3>
-                <p className="text-xs text-slate-500">Session & role guard</p>
-              </div>
-            </div>
-            <div className="mt-4 pt-4 border-t border-slate-100 flex flex-col gap-1.5 text-xs">
-              {isAuthenticated ? (
-                <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Logged in as:</span>
-                    <span className="font-medium text-slate-800 truncate max-w-[160px]">
-                      {user?.email}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Email Verification:</span>
-                    <span
-                      className={`font-semibold ${
-                        isVerified ? 'text-emerald-600' : 'text-amber-600'
-                      }`}
-                    >
-                      {isVerified ? 'Verified' : 'Pending Verification'}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <div className="flex items-center gap-2 text-slate-500">
-                  <Lock className="h-4 w-4 text-slate-400" />
-                  <span>No active session. Please sign in.</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-50 text-purple-600">
-                <Layers className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-900">
-                  Security Invariants
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Strict baseline controls
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap gap-1.5 text-[11px]">
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                Argon2id Hashing
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                HttpOnly Sessions
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                Double-Submit CSRF
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                Single-Use Tokens
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                OAuth Safe Linking
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
-                SlowAPI Rate Limits
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* AI Operations Analyst Workspace */}
-        <section aria-label="AI Operations Analyst" className="w-full">
-          <ChatCard
-            onOpenAuth={() => setAuthView('login')}
-            onOpenOtp={() => {
-              if (user?.email) {
-                setOtpEmail(user.email)
-                setAuthView('otp')
-              }
-            }}
-          />
-        </section>
-
-        {/* Live Backend Permission Test */}
-        <div className="w-full">
-          <ProtectedDemoCard onOpenAuth={() => setAuthView('login')} />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <section aria-label="AI Operations Analyst">
+            <ChatCard
+              onOpenAuth={() => setAuthView('login')}
+              onOpenOtp={() => {
+                if (user?.email) {
+                  setOtpEmail(user.email)
+                  setAuthView('otp')
+                }
+              }}
+            />
+          </section>
+          <HowItWorks />
         </div>
       </main>
 
@@ -363,10 +257,16 @@ function MainContent() {
         />
       )}
 
-      {/* Footer */}
-      <footer className="border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-500">
-        Orvian &copy; 2026 &middot; Synthetic Business Data Assistant &middot;
-        Native Windows Development
+      <footer className="border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-500">
+        Orvian &middot; all data is synthetic &middot;{' '}
+        <a
+          href={REPO_URL}
+          className="font-medium text-slate-700 underline-offset-2 hover:underline"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Source on GitHub
+        </a>
       </footer>
     </div>
   )

@@ -2,13 +2,15 @@
 
 Usage (from backend/):
     uv run python -m scripts.seed_business_data --member you@example.com
+    uv run python -m scripts.seed_business_data --demo-user   # shared "Try demo" identity
     uv run python -m scripts.seed_business_data --seed 42 --anchor-date 2026-10-15 --dry-run
 
 Guarantees:
 - Deterministic: same ``--seed`` and ``--anchor-date`` always produce identical rows and IDs.
 - Idempotent: re-running replaces only the demo account's customers/invoices/payments inside
   one transaction. Users, sessions and other auth data are never deleted.
-- Demo access is granted only to the explicitly named, verified, active user (``--member``).
+- Demo access is granted only to the explicitly named, verified, active user (``--member``)
+  and, with ``--demo-user``, to the shared passwordless ``demo`` role user (DEMO_USER_EMAIL).
 - Refuses to run when ENVIRONMENT=production.
 
 All names, emails (``@example.com``) and amounts are fictional.
@@ -26,6 +28,7 @@ from typing import Any
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.demo import DEMO_AUTH_PROVIDER, DEMO_ROLE
 from app.config import get_settings
 from app.db.models import Account, Customer, Invoice, Payment, User
 
@@ -298,6 +301,7 @@ async def seed_demo_data(
     seed: int = DEFAULT_SEED,
     anchor: date = DEFAULT_ANCHOR,
     member_email: str | None = None,
+    demo_user_email: str | None = None,
 ) -> SeedReport:
     """Idempotently (re)create the demo account's business data. Caller commits."""
     account = (
@@ -345,6 +349,9 @@ async def seed_demo_data(
     if member is not None:
         member.account_id = account.id
 
+    if demo_user_email:
+        await ensure_demo_user(session, account, demo_user_email)
+
     return SeedReport(
         account_id=account.id,
         customers=len(customers),
@@ -352,6 +359,30 @@ async def seed_demo_data(
         payments=len(payments),
         member_email=member.email if member else None,
     )
+
+
+async def ensure_demo_user(session: AsyncSession, account: Account, email: str) -> User:
+    """Create or refresh the shared, passwordless, read-only demo user for ``account``."""
+    if not account.is_demo:
+        raise SeedError("The demo user may only be linked to a demo account.")
+    normalized = email.strip().lower()
+    user = (
+        await session.execute(select(User).where(func.lower(User.email) == normalized))
+    ).scalar_one_or_none()
+    if user is None:
+        user = User(email=normalized)
+        session.add(user)
+    elif user.role != DEMO_ROLE:
+        raise SeedError("DEMO_USER_EMAIL belongs to a non-demo user; refusing to convert it.")
+    user.full_name = "Demo Visitor"
+    user.hashed_password = None
+    user.role = DEMO_ROLE
+    user.auth_provider = DEMO_AUTH_PROVIDER
+    user.is_active = True
+    user.is_verified = True
+    user.account_id = account.id
+    await session.flush()
+    return user
 
 
 async def _main(args: argparse.Namespace) -> int:
@@ -365,7 +396,11 @@ async def _main(args: argparse.Namespace) -> int:
         async with AsyncSessionLocal() as session:
             try:
                 report = await seed_demo_data(
-                    session, seed=args.seed, anchor=args.anchor_date, member_email=args.member
+                    session,
+                    seed=args.seed,
+                    anchor=args.anchor_date,
+                    member_email=args.member,
+                    demo_user_email=settings.DEMO_USER_EMAIL if args.demo_user else None,
                 )
                 if args.dry_run:
                     await session.rollback()
@@ -394,6 +429,11 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--anchor-date", type=date.fromisoformat, default=DEFAULT_ANCHOR)
     parser.add_argument("--member", help="Email of an existing verified user to grant access.")
+    parser.add_argument(
+        "--demo-user",
+        action="store_true",
+        help="Create/refresh the shared read-only demo user (DEMO_USER_EMAIL).",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Generate and roll back.")
     args = parser.parse_args()
     if sys.platform == "win32":

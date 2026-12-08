@@ -127,6 +127,12 @@ class Settings(BaseSettings):
     SESSION_COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
     CSRF_COOKIE_NAME: str = "orvian_csrf"
 
+    # One-click shared demo login (read-only synthetic data). Off unless enabled.
+    DEMO_LOGIN_ENABLED: bool = False
+    DEMO_USER_EMAIL: str = "demo-visitor@orvian.local"
+    DEMO_SESSION_HOURS: int = Field(default=2, ge=1, le=24)
+    DEMO_LOGIN_RATE_LIMIT: str = "5/minute"
+
     # Google OAuth
     GOOGLE_OAUTH_CLIENT_ID: str | None = None
     GOOGLE_OAUTH_CLIENT_SECRET: str | None = None

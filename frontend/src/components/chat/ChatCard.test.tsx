@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatCard } from './ChatCard'
 import { chatApi, ChatApiError } from '../../api/chat'
@@ -29,23 +30,30 @@ function renderWithAuth(
     isVerified: boolean
   },
 ) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   return render(
-    <AuthContext.Provider
-      value={{
-        user: authValues.user,
-        isAuthenticated: authValues.isAuthenticated,
-        isVerified: authValues.isVerified,
-        isLoading: false,
-        login: vi.fn(),
-        logout: vi.fn(),
-        logoutAll: vi.fn(),
-        register: vi.fn(),
-        verifyOtp: vi.fn(),
-        refetchUser: vi.fn(),
-      }}
-    >
-      {ui}
-    </AuthContext.Provider>,
+    <QueryClientProvider client={client}>
+      <AuthContext.Provider
+        value={{
+          user: authValues.user,
+          isAuthenticated: authValues.isAuthenticated,
+          isVerified: authValues.isVerified,
+          isDemo: authValues.user?.role === 'demo',
+          isLoading: false,
+          login: vi.fn(),
+          demoLogin: vi.fn(),
+          logout: vi.fn(),
+          logoutAll: vi.fn(),
+          register: vi.fn(),
+          verifyOtp: vi.fn(),
+          refetchUser: vi.fn(),
+        }}
+      >
+        {ui}
+      </AuthContext.Provider>
+    </QueryClientProvider>,
   )
 }
 
@@ -54,15 +62,14 @@ describe('ChatCard AI Operations Analyst', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders header, gpt-4o-mini model badge, and suggestions when empty', () => {
+  it('renders header and suggestions when empty', () => {
     renderWithAuth(<ChatCard onOpenAuth={vi.fn()} onOpenOtp={vi.fn()} />, {
       user: mockVerifiedUser,
       isAuthenticated: true,
       isVerified: true,
     })
 
-    expect(screen.getByText('AI Operations Analyst')).toBeInTheDocument()
-    expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument()
+    expect(screen.getByText('Ask Orvian')).toBeInTheDocument()
     expect(screen.getByText('Ask Business Questions')).toBeInTheDocument()
     expect(
       screen.getByText(
@@ -79,7 +86,7 @@ describe('ChatCard AI Operations Analyst', () => {
       isVerified: false,
     })
 
-    expect(screen.getByText('Authentication Required')).toBeInTheDocument()
+    expect(screen.getByText('Sign in to ask questions')).toBeInTheDocument()
     const logInBtn = screen.getByRole('button', { name: /^log in$/i })
     fireEvent.click(logInBtn)
     expect(onOpenAuth).toHaveBeenCalledTimes(1)
@@ -149,7 +156,7 @@ describe('ChatCard AI Operations Analyst', () => {
     })
 
     // Grounded status badge
-    expect(screen.getByText('Verified via PostgreSQL')).toBeInTheDocument()
+    expect(screen.getByText('Grounded answer')).toBeInTheDocument()
 
     // Tool call pill rendered
     expect(screen.getByText('Revenue Summary')).toBeInTheDocument()

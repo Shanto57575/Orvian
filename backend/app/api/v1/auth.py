@@ -4,6 +4,7 @@ import base64
 import hashlib
 import logging
 import secrets
+from datetime import timedelta
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -12,6 +13,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.demo import get_demo_user, is_demo_user
 from app.auth.dependencies import (
     get_current_session,
     get_current_user,
@@ -183,6 +185,38 @@ async def login(
 
 
 @router.post(
+    "/demo-login",
+    response_model=AuthResponse,
+    status_code=status.HTTP_200_OK,
+)
+@limiter.limit(settings.DEMO_LOGIN_RATE_LIMIT)
+async def demo_login(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db_session),
+) -> AuthResponse:
+    """One-click login to the shared, read-only demo account (short-lived session)."""
+    if not settings.DEMO_LOGIN_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+    user = await get_demo_user(db, settings.DEMO_USER_EMAIL)
+    lifetime = timedelta(hours=settings.DEMO_SESSION_HOURS)
+    raw_token, _, _ = await AuthService.create_user_session(
+        db,
+        user.id,
+        request.client.host if request.client else None,
+        request.headers.get("User-Agent"),
+        lifetime=lifetime,
+    )
+    csrf_token = generate_csrf_token()
+    _set_auth_cookies(response, raw_token, csrf_token, int(lifetime.total_seconds()))
+    return AuthResponse(
+        user=UserResponse.model_validate(user),
+        message="Signed in to the read-only demo.",
+        csrf_token=csrf_token,
+    )
+
+
+@router.post(
     "/logout",
     response_model=MessageResponse,
     dependencies=[Depends(validate_csrf)],
@@ -209,6 +243,13 @@ async def logout_all(
     db: AsyncSession = Depends(get_db_session),
 ) -> MessageResponse:
     """Revoke all active sessions for the current user across all devices."""
+    user = await db.get(User, session.user_id)
+    if user is not None and is_demo_user(user):
+        # The demo identity is shared; this would sign out every other visitor.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The shared demo account cannot sign out other sessions.",
+        )
     await AuthService.revoke_all_user_sessions(db, session.user_id)
     _clear_auth_cookies(response)
     return MessageResponse(message="Successfully signed out of all devices.")
@@ -286,13 +327,16 @@ async def list_sessions(
     db: AsyncSession = Depends(get_db_session),
 ) -> list[SessionResponse]:
     """List active sessions for the current user."""
+    filters = [
+        UserSession.user_id == current_session.user_id,
+        UserSession.revoked_at.is_(None),
+    ]
+    user = await db.get(User, current_session.user_id)
+    if user is not None and is_demo_user(user):
+        # Never reveal other demo visitors' IP addresses or user agents.
+        filters.append(UserSession.id == current_session.id)
     result = await db.execute(
-        select(UserSession)
-        .where(
-            UserSession.user_id == current_session.user_id,
-            UserSession.revoked_at.is_(None),
-        )
-        .order_by(UserSession.created_at.desc())
+        select(UserSession).where(*filters).order_by(UserSession.created_at.desc())
     )
     sessions = result.scalars().all()
     return [

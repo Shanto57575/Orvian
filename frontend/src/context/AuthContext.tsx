@@ -31,6 +31,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
   })
 
+  const demoLoginMutation = useMutation({
+    mutationFn: authApi.demoLogin,
+    onSuccess: (data) => {
+      queryClient.setQueryData(['auth', 'me'], data.user)
+    },
+  })
+
   const registerMutation = useMutation({
     mutationFn: authApi.register,
   })
@@ -48,6 +55,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [loginMutation],
   )
+
+  const demoLogin = useCallback(async () => {
+    await demoLoginMutation.mutateAsync()
+  }, [demoLoginMutation])
 
   const register = useCallback(
     async (payload: {
@@ -88,7 +99,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       isAuthenticated: Boolean(user),
       isVerified: Boolean(user?.is_verified),
+      isDemo: user?.role === 'demo',
       login,
+      demoLogin,
       register,
       verifyOtp,
       logout,
@@ -99,6 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       isLoading,
       login,
+      demoLogin,
       register,
       verifyOtp,
       logout,
