@@ -1,180 +1,179 @@
-# Orvian — AI Business Data Assistant
+# Orvian: AI business data assistant
 
-Reliable, secure, and maintainable AI business data assistant built for operations staff. Orvian provides grounded answers across synthetic business records (customers and invoices) and fictional internal policy documents with verified citations and explicit abstention.
+Ask business questions about invoices, customers and company policy. Orvian answers from
+**read-only database tools** and **retrieved policy documents**, cites the exact document
+section it used, and **says when it does not know** instead of guessing.
 
-> **Project Status (Phase 1 — Setup & Foundation)**: Scaffolding, strict toolchains, Alembic/Neon database session configuration, minimal health endpoints, and CI are initialized. Business logic, authentication, and RAG pipelines are planned for upcoming phases.
+**Live demo:** https://orviansi.vercel.app. Click **Try the demo** to use a shared,
+read-only account with seeded synthetic data. The free-tier API sleeps when idle, so the
+first request can take up to a minute; the page shows "Waking server…" meanwhile.
 
----
-
-## Architecture & Technology Stack
-
-- **Monorepo Structure**: Separated `backend/` and `frontend/` folders.
-- **Backend**:
-  - Python 3.12, FastAPI, Pydantic v2, Pydantic Settings
-  - SQLAlchemy 2 with asyncio (`sqlalchemy[asyncio]>=2.0.36`), Alembic, psycopg 3 (`psycopg[binary,pool]>=3.2`)
-  - Dependency management: `uv` with committed `backend/uv.lock`
-  - Neon PostgreSQL with `pgvector` and SSL enforced (`sslmode=require`)
-  - Database URLs: `DATABASE_URL` (Neon pooled endpoint for runtime queries); `DIRECT_DATABASE_URL` (Neon direct unpooled endpoint strictly required for Alembic migrations)
-  - Planned Auth: Evaluated alternatives documented in `docs/AUTHENTICATION.md`
-- **Frontend**:
-  - React 19, TypeScript (strict mode), Vite, Tailwind CSS v4, shadcn/ui, TanStack Query (`@tanstack/react-query`)
-  - Dependency management: `pnpm` exclusively (pinned in `frontend/package.json`) with committed `frontend/pnpm-lock.yaml`
-- **Quality Gates**:
-  - Backend: Ruff (lint & format), Mypy (strict), Pytest + pytest-asyncio
-  - Frontend: ESLint, Prettier, TypeScript composite check (`tsc -b`), Vitest
-  - CI: GitHub Actions workflow (`.github/workflows/ci.yml`) enforcing frozen lockfile installations.
+All data is synthetic: a fictional company (Brightline Supply Co.), its customers,
+invoices and five policy documents.
 
 ---
 
-## Monorepo Layout
+## What it does
 
-```text
-Orvian/
-├── .agents/
-│   └── skills/                     # Project-level skills (Antigravity & Codex discovery)
-│       ├── fastapi/
-│       ├── neon-postgres/
-│       ├── review-change/
-│       ├── shadcn/
-│       └── vercel-react-best-practices/
-├── .github/
-│   └── workflows/
-│       └── ci.yml                  # GitHub Actions CI workflow
-├── backend/
-│   ├── alembic/                    # Database migrations (versions/, env.py)
-│   ├── alembic.ini
-│   ├── app/
-│   │   ├── api/v1/health.py        # Minimal health & environment status endpoint
-│   │   ├── auth/README.md          # Authentication architecture specifications
-│   │   ├── config.py               # Pydantic Settings (Neon SSL URLs, defaults)
-│   │   ├── db/session.py           # SQLAlchemy 2 async & sync session managers
-│   │   └── main.py                 # FastAPI application entrypoint
-│   ├── tests/                      # Pytest unit and API test suite
-│   ├── pyproject.toml              # Backend dependencies and toolchain config
-│   └── uv.lock                     # Committed uv lockfile
-├── frontend/
-│   ├── src/
-│   │   ├── lib/utils.ts            # shadcn/ui cn class merging utility
-│   │   ├── test/setup.ts           # Vitest DOM test setup
-│   │   ├── App.tsx                 # Starter page with API health check & React Query
-│   │   ├── App.test.tsx            # Component render test
-│   │   ├── index.css               # Tailwind CSS v4 @theme inline tokens
-│   │   └── main.tsx                # React 19 application root
-│   ├── components.json             # shadcn/ui configuration
-│   ├── package.json                # Pinned pnpm dependencies
-│   ├── pnpm-lock.yaml              # Committed pnpm lockfile
-│   ├── tsconfig.json               # TypeScript project references root
-│   ├── tsconfig.app.json           # Application TypeScript strict configuration
-│   ├── tsconfig.node.json          # Vite/Node TypeScript configuration
-│   └── vite.config.ts              # Vite + Tailwind v4 + Vitest configuration
-├── docs/
-│   ├── AUTHENTICATION.md           # Authentication evaluation & architecture
-│   ├── PROJECT.md                  # Scope, phases, and MVP outcomes
-│   └── REVIEW_CHECKLIST.md         # Pre-merge quality & security checklist
-├── .env.example                    # Environment template with zero live credentials
-├── .gitignore                      # Monorepo gitignore
-├── AGENTS.md                       # Agent instructions & security invariants
-└── README.md                       # Main project documentation
+- **Database questions** ("Which invoices are more than 30 days overdue?"): the model picks
+  from six allowlisted tools. Arguments are validated by strict Pydantic models and run as
+  fixed, parameterized, read-only queries scoped to the signed-in account. The model never
+  writes SQL.
+- **Policy questions** ("Who approves a 10,000 USD refund?"): hybrid search
+  (pgvector cosine plus a lexical boost) over chunked policy documents. Each chunk has a
+  stable citation ID such as `[DOC-REFUNDS#C04]`.
+- **Hybrid questions** ("Is CUST-0001 over its credit limit?"): ledger figures from SQL tools
+  combined with cited policy thresholds.
+- **Abstention**: if retrieval finds no evidence, or the answer states amounts/IDs that no
+  tool returned, the answer is withheld ("I couldn't verify…").
+- **Per-answer telemetry**: the provider and model that answered, latency, tokens, and the
+  estimated cost at paid-plan prices.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React 19 + TanStack Query<br/>(Vercel)"] -->|"/api/* (rewrite)"| API["FastAPI /api/v1/chat<br/>(Render)"]
+    API --> G
+    subgraph G["LangGraph StateGraph (app/ai/graph.py)"]
+        direction TB
+        S((start)) --> agent
+        agent -.->|tool calls within budget| tools
+        tools -.->|iterations left| agent
+        agent -.->|final text| verify
+        agent -.->|over budget| abstain
+        tools -.->|no iterations left| abstain
+        verify -.->|grounded| respond
+        verify -.->|empty / ungrounded| abstain
+        respond --> E((end))
+        abstain --> E
+    end
+    agent --- LLM["Chat model fallback chain<br/>Gemini → Groq → OpenAI"]
+    tools --- DB[("Neon Postgres<br/>read-only session")]
+    tools --- VEC[("pgvector chunks<br/>one embedding model")]
 ```
 
----
+The graph edges above match the compiled graph (`chat_graph_mermaid()`, asserted in
+`tests/test_graph_parity.py`).
 
-## Native Windows Development Setup
+| Node | What it does | Code |
+|---|---|---|
+| `agent` | One model call with the tool list; records tokens, provider and cost | `app/ai/graph.py` |
+| `tools` | Runs each requested tool sequentially through `execute_tool` (Pydantic validation, allowlist, account scope) | `app/ai/tools.py` |
+| `verify` | Strips citation tags that were not retrieved; withholds answers with unsupported amounts/IDs | `app/ai/orchestrator.py` (`evaluate_final_answer`) |
+| `respond` / `abstain` | Return the grounded answer, or a fixed abstention message (`ungrounded` / `limit_reached`) | `app/ai/graph.py` |
 
-### 1. Prerequisites
-- **Python 3.12+** & **uv** package manager (`https://docs.astral.sh/uv/`)
-- **Node.js 22+** & **pnpm 10+** (`corepack enable` or `npm install -g pnpm`)
-- **Neon PostgreSQL**: A Neon database project with `pgvector` extension enabled.
+Limits per question: 5 model calls, 8 tool calls, 16k input tokens. The original
+`while`-loop orchestrator is kept behind `ORCHESTRATOR=loop`; a parity test runs every eval
+case through both and requires identical outcomes.
 
-### 2. Environment Configuration
-The repository root `.env` is the ONLY configuration file loaded by the application:
-```powershell
-Copy-Item .env.example .env
-```
-Update `.env` with your Neon PostgreSQL connection credentials:
-- `DATABASE_URL`: Neon pooled connection string (must include `?sslmode=require`)
-- `DIRECT_DATABASE_URL`: Neon unpooled direct connection string for Alembic migrations (must include `?sslmode=require`)
+**Stack:** Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2 (async), Alembic, psycopg 3,
+LangChain (chat-model wrappers only) and LangGraph, Neon Postgres + pgvector; React 19,
+TypeScript, Vite, Tailwind v4, TanStack Query. Auth: email/password with OTP verification,
+Google OAuth, database-backed sessions, CSRF double-submit, rate limits.
 
-> **Important**: Never run Alembic migrations through a pooled connection. Alembic requires `DIRECT_DATABASE_URL`. Both URLs must enforce `sslmode=require` when connecting to remote/Neon hosts. Duplicate `sslmode` parameters or pooled URLs for migrations will be rejected.
+## Evaluation
 
----
+36 cases (`backend/app/evals/cases.py`): SQL, policy, hybrid, missing evidence,
+contradicting premises, cross-tenant isolation, prompt injection and guard tests. 10 should
+be refused.
 
-## Backend Development
+**Deterministic replay** (scripted model turns through the real orchestrator, tools, database
+and retriever). It checks the pipeline and guards, not model quality. Full table:
+[docs/EVAL_RESULTS.md](docs/EVAL_RESULTS.md).
 
-Navigate to `backend/`:
+| Metric | original loop | LangGraph |
+|---|---|---|
+| All checks passed | 36/36 | 36/36 |
+| Correct answers | 26/26 | 26/26 |
+| Citation accuracy (exact documents) | 18/18 | 18/18 |
+| Correct refusals | 10/10 | 10/10 |
+| Over-refusals | 0/26 | 0/26 |
+| Latency p50 / p95 (no model calls) | 12 / 36 ms | 39 / 61 ms |
+
+The graph adds about 25 ms per question because it is compiled per request, which is small
+next to model latency.
+
+**Live run on Gemini: not run yet.** It needs API keys; until then
+[docs/EVAL_RESULTS_LIVE.md](docs/EVAL_RESULTS_LIVE.md) holds the command and no numbers.
+That run reports the same metrics plus p50/p95 latency and estimated cost per question.
+
+## Design choices
+
+- **Provider fallback chain (Gemini → Groq → OpenAI).** Free tiers rate-limit often. Each
+  provider is a LangChain chat model, and they are chained with `.with_fallbacks()`. Only
+  transient errors (429, timeout/connection, 5xx) move to the next provider. A 400 or an auth
+  error is raised immediately, because another provider would not fix it and switching would
+  hide the bug. OpenAI is the only paid provider, and reaching it logs
+  `llm.paid_provider_reached`. Providers without a key are skipped.
+- **Exactly one embedding model** (`text-embedding-3-small`, 1536-d). Vectors from different
+  models live in different spaces, so falling back to another embedder would silently return
+  nonsense neighbours. If the key is missing, document search reports itself unavailable and
+  seeding refuses to run.
+- **Why LangGraph, and why so small.** The flow already was a state machine (agent ↔ tools,
+  then verify, then respond or abstain); the graph makes that explicit and inspectable. It
+  has no checkpointer, because each question is answered in one pass and nothing needs to
+  resume. It has no human-in-the-loop step, because every tool is read-only. Only the chat
+  model wrappers come from LangChain; tools, validation, retrieval and grounding are plain
+  typed Python.
+- **No streaming.** The grounding check runs on the *complete* answer and can withhold it.
+  Streaming tokens would show text that might then be retracted. Showing progress events
+  ("searching policies…") would be compatible, but is not built.
+- **Grounding checks are deterministic code, not another LLM call.** Citations must match
+  chunks retrieved in the same turn. Monetary amounts and invoice/customer IDs need a
+  supporting SQL tool result, or must appear verbatim in the retrieved excerpts.
+- **Shared demo account.** `POST /auth/demo-login` is off unless `DEMO_LOGIN_ENABLED`. It
+  only signs in to a passwordless `demo`-role user linked to an `is_demo` account, uses short
+  sessions and is rate-limited. It cannot sign out other visitors, and it sees only its own
+  session in the session list.
+
+## Limitations
+
+- The live-model eval has not been run yet, so there are no model-quality numbers (see above).
+- Refusal detection in evals uses phrase heuristics; an LLM judge would be more robust.
+- The grounding guard does not check arithmetic the model derives itself, such as sums of
+  tool values.
+- Cost uses a hand-maintained list-price table (`app/ai/pricing.py`); providers change
+  prices.
+- Retrieval is vector top-k plus a bounded lexical boost, not full BM25 hybrid search.
+- Rate limits are in-memory, per process. Multiple workers would need Redis.
+- Policy documents are seeded by script; there is no upload UI.
+
+## Running locally
+
+Configuration is read from `backend/.env` (copy `backend/.env.example`). Commands are for
+PowerShell.
+
 ```powershell
 cd backend
+uv sync --extra dev
+uv run alembic upgrade head                       # uses DIRECT_DATABASE_URL
+uv run python -m scripts.seed_business_data --demo-user
+uv run python -m scripts.seed_documents
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
-1. **Create Python 3.12 Virtual Environment & Install Dependencies**:
-   ```powershell
-   uv venv .venv --python 3.12
-   uv sync --extra dev
-   ```
-
-2. **Run Quality Checks**:
-   ```powershell
-   # Linting
-   uv run ruff check .
-
-   # Code Formatting Check
-   uv run ruff format --check .
-
-   # Strict Type Checking
-   uv run mypy app tests
-
-   # Unit & Integration Tests
-   uv run pytest
-   ```
-
-3. **Start Development Server**:
-   ```powershell
-   uv run uvicorn app.main:app --reload --port 8000
-   ```
-   Open `http://127.0.0.1:8000/docs` for the interactive OpenAPI documentation or `http://127.0.0.1:8000/api/v1/health` for the health check endpoint.
-
----
-
-## Frontend Development
-
-Navigate to `frontend/`:
 ```powershell
 cd frontend
+pnpm install
+pnpm run dev                                      # http://localhost:5173, proxies /api
 ```
 
-1. **Install Dependencies (pnpm exclusively)**:
-   ```powershell
-   pnpm install
-   ```
+Quality gates (also run in CI):
 
-2. **Run Quality Checks**:
-   ```powershell
-   # Linting
-   pnpm run lint
+```powershell
+cd backend; uv run ruff check .; uv run ruff format --check .; uv run mypy app tests; uv run pytest
+cd frontend; pnpm run lint; pnpm run format:check; pnpm run typecheck; pnpm run test; pnpm run build
+```
 
-   # Code Formatting Check
-   pnpm run format:check
+Tests never read `backend/.env` and never call a real provider. Evals:
 
-   # Strict TypeScript Check (App + Node project references)
-   pnpm run typecheck
+```powershell
+cd backend
+uv run python -m scripts.run_evals --orchestrator both --markdown ../docs/EVAL_RESULTS.md
+uv run python -m scripts.run_evals --live --provider gemini --orchestrator both --pause 6 --markdown ../docs/EVAL_RESULTS_LIVE.md
+```
 
-   # Unit Tests (Vitest)
-   pnpm run test
-
-   # Production Build
-   pnpm run build
-   ```
-
-3. **Start Development Server**:
-   ```powershell
-   pnpm run dev
-   ```
-   Open `http://localhost:5173` in your browser.
-
----
-
-## Engineering & Security Invariants
-- **Synthetic Data**: All customer, invoice, and policy records are demonstrably synthetic demo data.
-- **Strict Read-Only AI Access**: Database access occurs exclusively through explicit, allowlisted Python functions. Arbitrary model-generated SQL is prohibited.
-- **Grounded Citations**: Document retrieval requires explicit source attribution and mandatory abstention when evidence is insufficient.
-- **No Unpinned Dependencies**: Both `backend/uv.lock` and `frontend/pnpm-lock.yaml` are strictly tracked in Git.
+More detail: [docs/RAG_AND_EVALUATION.md](docs/RAG_AND_EVALUATION.md),
+[docs/BUSINESS_DATA.md](docs/BUSINESS_DATA.md),
+[docs/AUTHENTICATION.md](docs/AUTHENTICATION.md), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
