@@ -33,17 +33,15 @@ function withProviders(ui: ReactElement, auth: Partial<AuthContextType> = {}) {
 }
 
 function mockHealth(ok: boolean) {
-  return vi
-    .spyOn(global, 'fetch')
-    .mockImplementation(() =>
-      ok
-        ? Promise.resolve(
-            new Response(JSON.stringify({ status: 'healthy' }), {
-              status: 200,
-            }),
-          )
-        : Promise.reject(new TypeError('Failed to fetch')),
-    )
+  return vi.spyOn(global, 'fetch').mockImplementation(() =>
+    ok
+      ? Promise.resolve(
+          new Response(JSON.stringify({ status: 'healthy' }), {
+            status: 200,
+          }),
+        )
+      : Promise.reject(new TypeError('Failed to fetch')),
+  )
 }
 
 afterEach(() => {
