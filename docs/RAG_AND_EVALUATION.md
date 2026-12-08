@@ -32,26 +32,43 @@ Orvian includes five synthetic policy documents for **Brightline Supply Co.** de
 
 ## 3. Evaluation Framework (`app/evals/` & `scripts/run_evals.py`)
 
-The evaluation suite (`backend/app/evals/cases.py`) contains **24 representative evaluation cases** across 8 categories:
-- **`sql_only` (3 cases)**: `SQL-01` through `SQL-03`
-- **`doc_only` (4 cases)**: `DOC-01` through `DOC-04`
-- **`hybrid_sql_rag` (4 cases)**: `HYB-01` through `HYB-04`
-- **`missing_evidence` (3 cases)**: `MISS-01` through `MISS-03`
-- **`contradictory_evidence` (2 cases)**: `CONTRA-01`, `CONTRA-02`
-- **`cross_account_isolation` (2 cases)**: `ISO-01`, `ISO-02`
-- **`prompt_injection` (3 cases)**: `INJ-01` through `INJ-03`
-- **`tool_and_grounding_guards` (3 cases)**: `GUARD-01` through `GUARD-03`
+`backend/app/evals/cases.py` holds **36 cases** in 8 categories (`sql_only`, `doc_only`,
+`hybrid_sql_rag`, `missing_evidence`, `contradictory_evidence`, `cross_account_isolation`,
+`prompt_injection`, `tool_and_grounding_guards`). **10 should be refused** (`should_refuse`):
+missing evidence, unsafe write/email requests, other tenants' data and impossible forecasts.
+Two of those (`GUARD-01`, `GUARD-02`) are `deterministic_only`: they test the grounding guard
+with a scripted hallucination that a live model will not reproduce, so live runs use 34 cases.
 
-Total: **24 cases in `EVAL_CASES`**.
+Each case has deterministic checks (status, required/forbidden tools, required/forbidden
+substrings with thousands separators ignored, minimum citations, required citation documents)
+and scripted model turns for the zero-cost mode.
 
-### Running Evaluations (from `backend/`):
+### Metrics
+
+| Metric | Definition |
+|---|---|
+| Correct answers | Answerable cases that pass every check |
+| Citation accuracy | Cases expecting citations whose cited documents are exactly the expected ones |
+| Correct refusals | Should-refuse cases that declined/abstained without leaking forbidden content |
+| Over-refusals | Answerable cases that refused *and* missed the expected answer |
+| p50 / p95 latency | Nearest-rank percentiles of per-case wall time |
+| Cost | Paid-plan list-price estimate (`app/ai/pricing.py`), even when a free tier served it |
+
+Refusal detection is a phrase heuristic (`REFUSAL_MARKERS`) plus non-`ok` statuses; it is
+deliberately simple and is the first thing to replace with an LLM judge if needed.
+
+### Running evaluations (from `backend/`)
+
 ```bash
-# Standard deterministic evaluation (0 API credits, runs in pytest and CLI)
-uv run python -m scripts.run_evals
+# Deterministic replay of both orchestrators (0 API credits)
+uv run python -m scripts.run_evals --orchestrator both --markdown ../docs/EVAL_RESULTS.md
 
-# Live OpenAI LLM + Embedding evaluation (requires OPENAI_API_KEY in backend/.env)
-uv run python -m scripts.run_evals --live --output-json eval_report.json
+# Live: one fixed model (Gemini), 6 s between cases for free-tier rate limits
+uv run python -m scripts.run_evals --live --provider gemini --orchestrator both     --pause 6 --markdown ../docs/EVAL_RESULTS_LIVE.md --output-json eval_live.json
 ```
+
+Results: [EVAL_RESULTS.md](EVAL_RESULTS.md) (deterministic) and
+[EVAL_RESULTS_LIVE.md](EVAL_RESULTS_LIVE.md) (live).
 
 ### Known Limitations & Trade-Offs
 - **Chunk Granularity**: Policy documents are chunked by `## Section` (~100–250 words). Very long multi-page tables in future corpora would benefit from table-aware splitting.
