@@ -4,8 +4,8 @@ export interface User {
   full_name?: string | null
   is_active: boolean
   is_verified: boolean
-  role: 'user' | 'admin'
-  auth_provider: 'local' | 'google'
+  role: 'user' | 'admin' | 'demo'
+  auth_provider: 'local' | 'google' | 'demo'
   created_at: string
 }
 

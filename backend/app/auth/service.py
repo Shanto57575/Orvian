@@ -329,13 +329,17 @@ class AuthService:
         user_id: uuid.UUID,
         ip_address: str | None = None,
         user_agent: str | None = None,
+        lifetime: timedelta | None = None,
     ) -> tuple[str, str, datetime]:
         """Create a new database-backed session token.
 
+        ``lifetime`` overrides the default session length (used for short demo sessions).
         Returns (raw_session_token, token_hash, expires_at).
         """
         raw_token, token_hash = generate_session_token()
-        expires_at = datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+        expires_at = datetime.now(UTC) + (
+            lifetime or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+        )
 
         user = await db.get(User, user_id)
         credential_version = user.credential_version if user else 1

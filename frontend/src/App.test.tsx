@@ -9,16 +9,16 @@ describe('App Authentication & Shell', () => {
     queryClient.clear()
   })
 
-  it('renders Orvian header, title, and security invariants', () => {
+  it('renders Orvian header, title, chat and pipeline explainer', () => {
     render(<App />)
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
       'Synthetic Business Data Assistant',
     )
-    expect(screen.getByText('API Health')).toBeInTheDocument()
-    expect(screen.getByText('Account Status')).toBeInTheDocument()
-    expect(screen.getByText('Security Invariants')).toBeInTheDocument()
+    expect(screen.getByText('Ask Orvian')).toBeInTheDocument()
+    expect(screen.getByText('How it answers')).toBeInTheDocument()
     expect(screen.getByText('Synthetic Business Data Only')).toBeInTheDocument()
+    expect(document.title === '' || document.title === 'Orvian').toBe(true)
   })
 
   it('renders Sign In button when unauthenticated', () => {
@@ -123,14 +123,9 @@ describe('App Authentication & Shell', () => {
     render(<App />)
 
     // Await user authentication state
-    await waitFor(() => {
-      expect(
-        screen.getAllByText('operator@example.com').length,
-      ).toBeGreaterThan(0)
+    const userMenuBtn = await screen.findByRole('button', {
+      name: /operator user/i,
     })
-
-    // Open UserMenu
-    const userMenuBtn = screen.getByRole('button', { name: /ou/i })
     fireEvent.click(userMenuBtn)
 
     // Click Sign Out

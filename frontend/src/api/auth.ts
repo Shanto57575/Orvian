@@ -118,6 +118,13 @@ export const authApi = {
     })
   },
 
+  /** One-click login to the shared, read-only demo account. */
+  async demoLogin(): Promise<AuthResponse> {
+    return apiRequest<AuthResponse>('/api/v1/auth/demo-login', {
+      method: 'POST',
+    })
+  },
+
   async logout(): Promise<MessageResponse> {
     return apiRequest<MessageResponse>('/api/v1/auth/logout', {
       method: 'POST',
