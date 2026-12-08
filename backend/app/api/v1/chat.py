@@ -11,9 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import EmbeddingClient, build_embedding_client
 from app.ai.llm import LLMClient, LLMError
-from app.ai.orchestrator import NO_ACCOUNT_ANSWER, run_chat
+from app.ai.orchestrator import NO_ACCOUNT_ANSWER
 from app.ai.pricing import embedding_cost_usd
 from app.ai.providers import build_fallback_client
+from app.ai.runners import get_chat_runner
 from app.auth.dependencies import require_verified_user, validate_csrf
 from app.auth.limiter import limiter
 from app.business.service import BusinessDataService
@@ -99,7 +100,7 @@ async def chat(
     )
     started = time.perf_counter()
     try:
-        outcome = await run_chat(
+        outcome = await get_chat_runner(settings.ORCHESTRATOR)(
             llm=llm,
             service=service,
             document_service=document_service,
@@ -152,6 +153,7 @@ async def chat(
             "provider": outcome.provider,
             "model": answered_model,
             "estimated_cost_usd": estimated_cost,
+            "orchestrator": settings.ORCHESTRATOR,
         },
     )
 

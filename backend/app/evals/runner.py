@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import EmbeddingClient
 from app.ai.llm import ChatMessage, LLMClient, LLMResponse
-from app.ai.orchestrator import run_chat
+from app.ai.runners import OrchestratorName, get_chat_runner
 from app.ai.tools import ToolSpec
 from app.business.service import BusinessDataService
 from app.documents.service import DocumentRetrievalService
@@ -138,6 +138,7 @@ async def run_single_eval_case(
     embedder: EmbeddingClient,
     live_llm: LLMClient | None = None,
     max_cosine_distance: float = 0.58,
+    orchestrator: OrchestratorName = "graph",
 ) -> EvalCaseResult:
     llm: LLMClient = (
         live_llm if live_llm is not None else ScriptedEvalLLMClient(case.scripted_responses)
@@ -151,7 +152,7 @@ async def run_single_eval_case(
     )
 
     started = time.perf_counter()
-    outcome = await run_chat(
+    outcome = await get_chat_runner(orchestrator)(
         llm=llm,
         service=business_service,
         document_service=doc_service,
@@ -210,6 +211,7 @@ async def run_evaluation_suite(
     live_llm: LLMClient | None = None,
     cases: Sequence[EvalCase] = EVAL_CASES,
     max_cosine_distance: float = 0.58,
+    orchestrator: OrchestratorName = "graph",
 ) -> EvalSuiteReport:
     results: list[EvalCaseResult] = []
     for case in cases:
@@ -221,6 +223,7 @@ async def run_evaluation_suite(
             embedder=embedder,
             live_llm=live_llm,
             max_cosine_distance=max_cosine_distance,
+            orchestrator=orchestrator,
         )
         results.append(res)
 
