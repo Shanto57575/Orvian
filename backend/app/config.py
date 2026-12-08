@@ -1,5 +1,6 @@
 """Application configuration loaded from backend/.env using Pydantic Settings."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -15,6 +16,10 @@ REPO_ROOT = BACKEND_DIR.parent
 CANONICAL_ENV_FILE = BACKEND_DIR / ".env"
 
 DEFAULT_DEV_SECRET = "development-insecure-secret-key-32-bytes-minimum-length!"
+
+# When set to "1", backend/.env is not read (the test suite sets this so a developer's local
+# production-like .env can never change test behaviour or leak real API keys into tests).
+IGNORE_ENV_FILE_VAR = "ORVIAN_IGNORE_ENV_FILE"
 
 
 def escape_alembic_url(url: str) -> str:
@@ -68,7 +73,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         # The backend/.env file is the canonical environment file.
-        env_file=str(CANONICAL_ENV_FILE),
+        # Disabled when ORVIAN_IGNORE_ENV_FILE=1 (evaluated at import; the test suite sets it).
+        env_file=None if os.environ.get(IGNORE_ENV_FILE_VAR) == "1" else str(CANONICAL_ENV_FILE),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -187,6 +193,11 @@ class Settings(BaseSettings):
                 "Never run migrations through a pooled connection."
             )
         return self.DIRECT_DATABASE_URL
+
+
+def env_file_ignored() -> bool:
+    """True when backend/.env must not be read (see ``IGNORE_ENV_FILE_VAR``)."""
+    return os.environ.get(IGNORE_ENV_FILE_VAR) == "1"
 
 
 @lru_cache
