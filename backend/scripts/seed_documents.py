@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.embeddings import (
     DeterministicEmbeddingClient,
     EmbeddingClient,
-    OpenAIEmbeddingClient,
+    build_embedding_client,
 )
 from app.config import get_settings
 from app.db.models import Account
@@ -47,16 +47,20 @@ class DocumentSeedError(ValueError):
 
 
 def _build_embedder(*, deterministic: bool = False) -> EmbeddingClient:
+    """The same single embedding model that search uses. Never falls back silently.
+
+    Seeding with a different model than search would store vectors that cannot be compared
+    with query vectors, so a missing key is an error unless --deterministic is explicit.
+    """
     settings = get_settings()
-    if deterministic or not settings.OPENAI_API_KEY:
+    if deterministic:
         return DeterministicEmbeddingClient(dimensions=settings.EMBEDDING_DIMENSIONS)
-    return OpenAIEmbeddingClient(
-        api_key=settings.OPENAI_API_KEY,
-        model=settings.EMBEDDING_MODEL,
-        dimensions=settings.EMBEDDING_DIMENSIONS,
-        timeout_seconds=float(settings.LLM_TIMEOUT_SECONDS),
-        max_retries=settings.LLM_MAX_RETRIES,
-    )
+    if settings.EMBEDDING_PROVIDER == "openai" and not settings.OPENAI_API_KEY:
+        raise DocumentSeedError(
+            "OPENAI_API_KEY is required to embed documents with "
+            f"{settings.EMBEDDING_MODEL}; pass --deterministic only for local testing."
+        )
+    return build_embedding_client(settings)
 
 
 async def seed_demo_documents(
@@ -104,7 +108,11 @@ async def _main(args: argparse.Namespace) -> int:
         print("Refusing to seed synthetic documents with ENVIRONMENT=production.", file=sys.stderr)
         return 2
 
-    embedder = _build_embedder(deterministic=args.deterministic)
+    try:
+        embedder = _build_embedder(deterministic=args.deterministic)
+    except DocumentSeedError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     try:
         async with AsyncSessionLocal() as session:
             try:

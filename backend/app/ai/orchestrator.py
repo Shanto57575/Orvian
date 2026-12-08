@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 
-from app.ai.llm import ChatMessage, LLMClient
+from app.ai.llm import ChatMessage, LLMClient, LLMResponse
+from app.ai.pricing import chat_cost_usd
 from app.ai.prompts import build_system_prompt
 from app.ai.tools import (
     DOCUMENT_RAG_TOOLS,
@@ -62,12 +63,32 @@ class ChatOutcome:
     citations: list[DocumentCitation] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
+    # Provider/model that produced the final model response (after any fallback).
+    provider: str | None = None
+    model: str | None = None
+    # Paid-plan list-price estimate of all chat calls in this turn (even on a free tier).
+    llm_cost_usd: float = 0.0
+
+
+def record_usage(outcome: ChatOutcome, response: LLMResponse) -> None:
+    """Accumulate tokens, provider/model and estimated cost from one model response."""
+    outcome.input_tokens += response.input_tokens
+    outcome.output_tokens += response.output_tokens
+    if response.provider is not None:
+        outcome.provider = response.provider
+    if response.model is not None:
+        outcome.model = response.model
+        cost = chat_cost_usd(response.model, response.input_tokens, response.output_tokens)
+        if cost is not None:
+            outcome.llm_cost_usd += cost
 
 
 def _assistant_tool_message(
-    content: str | None, calls: Sequence[tuple[str, str, str]]
+    content: str | None,
+    calls: Sequence[tuple[str, str, str]],
+    provider_message: object | None = None,
 ) -> ChatMessage:
-    return {
+    message: ChatMessage = {
         "role": "assistant",
         "content": content,
         "tool_calls": [
@@ -75,6 +96,18 @@ def _assistant_tool_message(
             for cid, name, args in calls
         ],
     }
+    if provider_message is not None:
+        message["provider_message"] = provider_message
+    return message
+
+
+def assistant_message_for(response: LLMResponse) -> ChatMessage:
+    """The assistant turn (with tool calls) to append before executing those tools."""
+    return _assistant_tool_message(
+        response.content,
+        [(c.id, c.name, c.arguments) for c in response.tool_calls],
+        response.provider_message,
+    )
 
 
 def _collect_retrieved_chunks(
@@ -209,8 +242,7 @@ async def run_chat(
 
     for _ in range(max_iterations):
         response = await llm.complete(messages, tool_specs)
-        outcome.input_tokens += response.input_tokens
-        outcome.output_tokens += response.output_tokens
+        record_usage(outcome, response)
 
         if not response.tool_calls:
             raw_answer = (response.content or "").strip()
@@ -237,12 +269,7 @@ async def run_chat(
         ):
             break
 
-        messages.append(
-            _assistant_tool_message(
-                response.content,
-                [(c.id, c.name, c.arguments) for c in response.tool_calls],
-            )
-        )
+        messages.append(assistant_message_for(response))
         for call in response.tool_calls:
             execution = await execute_tool(
                 service,
