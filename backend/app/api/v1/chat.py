@@ -9,13 +9,11 @@ from datetime import UTC, date, datetime
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.embeddings import (
-    DeterministicEmbeddingClient,
-    EmbeddingClient,
-    OpenAIEmbeddingClient,
-)
-from app.ai.llm import LLMClient, LLMError, OpenAIChatClient
+from app.ai.embeddings import EmbeddingClient, build_embedding_client
+from app.ai.llm import LLMClient, LLMError
 from app.ai.orchestrator import NO_ACCOUNT_ANSWER, run_chat
+from app.ai.pricing import embedding_cost_usd
+from app.ai.providers import build_fallback_client
 from app.auth.dependencies import require_verified_user, validate_csrf
 from app.auth.limiter import limiter
 from app.business.service import BusinessDataService
@@ -33,29 +31,13 @@ _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
 def get_llm_client() -> LLMClient | None:
-    """Provide the configured LLM client, or None when no API key is configured."""
-    if not settings.OPENAI_API_KEY:
-        return None
-    return OpenAIChatClient(
-        api_key=settings.OPENAI_API_KEY,
-        model=settings.LLM_MODEL,
-        timeout_seconds=float(settings.LLM_TIMEOUT_SECONDS),
-        max_retries=settings.LLM_MAX_RETRIES,
-        max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS,
-    )
+    """Chat client over the provider fallback chain, or None when no provider key is set."""
+    return build_fallback_client(settings)
 
 
 def get_embedding_client() -> EmbeddingClient:
-    """Provide the configured embedding client (falls back to deterministic in offline tests)."""
-    if not settings.OPENAI_API_KEY:
-        return DeterministicEmbeddingClient(dimensions=settings.EMBEDDING_DIMENSIONS)
-    return OpenAIEmbeddingClient(
-        api_key=settings.OPENAI_API_KEY,
-        model=settings.EMBEDDING_MODEL,
-        dimensions=settings.EMBEDDING_DIMENSIONS,
-        timeout_seconds=float(settings.LLM_TIMEOUT_SECONDS),
-        max_retries=settings.LLM_MAX_RETRIES,
-    )
+    """The single configured embedding model (never falls back to another model)."""
+    return build_embedding_client(settings)
 
 
 def get_as_of_date() -> date:
@@ -104,7 +86,7 @@ async def chat(
         raise _error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "llm_not_configured",
-            "The AI assistant is not configured on this server (OPENAI_API_KEY is missing).",
+            "The AI assistant is not configured on this server (no LLM provider API key).",
             correlation_id,
         )
 
@@ -147,6 +129,12 @@ async def chat(
             correlation_id,
         ) from exc
 
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    embedding_tokens = document_service.embedding_tokens_used
+    embedding_cost = embedding_cost_usd(embedder.model, embedding_tokens) or 0.0
+    estimated_cost = round(outcome.llm_cost_usd + embedding_cost, 6)
+    answered_model = outcome.model or llm.model
+
     # Telemetry only: no message text, tool results or answer content is logged.
     logger.info(
         "chat.completed",
@@ -157,11 +145,13 @@ async def chat(
             "status": outcome.status,
             "tools": [t.name for t in outcome.tool_calls],
             "citations_count": len(outcome.citations),
-            "latency_ms": round((time.perf_counter() - started) * 1000),
+            "latency_ms": latency_ms,
             "input_tokens": outcome.input_tokens,
             "output_tokens": outcome.output_tokens,
-            "embedding_tokens": document_service.embedding_tokens_used,
-            "model": llm.model,
+            "embedding_tokens": embedding_tokens,
+            "provider": outcome.provider,
+            "model": answered_model,
+            "estimated_cost_usd": estimated_cost,
         },
     )
 
@@ -181,9 +171,13 @@ async def chat(
         ],
         citations=outcome.citations,
         usage=ChatUsage(
-            model=llm.model,
+            provider=outcome.provider,
+            model=answered_model,
             input_tokens=outcome.input_tokens,
             output_tokens=outcome.output_tokens,
+            embedding_tokens=embedding_tokens,
+            latency_ms=latency_ms,
+            estimated_cost_usd=estimated_cost,
         ),
         correlation_id=correlation_id,
     )

@@ -34,9 +34,14 @@ class DocumentCitation(BaseModel):
 
 
 class ChatUsage(BaseModel):
+    provider: str | None = None
     model: str
     input_tokens: int
     output_tokens: int
+    embedding_tokens: int = 0
+    latency_ms: int = 0
+    # Paid-plan list-price estimate (chat + embeddings), even when a free tier answered.
+    estimated_cost_usd: float = 0.0
 
 
 class ChatResponse(BaseModel):

@@ -21,6 +21,8 @@ DEFAULT_DEV_SECRET = "development-insecure-secret-key-32-bytes-minimum-length!"
 # production-like .env can never change test behaviour or leak real API keys into tests).
 IGNORE_ENV_FILE_VAR = "ORVIAN_IGNORE_ENV_FILE"
 
+KNOWN_LLM_PROVIDERS = ("gemini", "groq", "openai")
+
 
 def escape_alembic_url(url: str) -> str:
     """Escape percent signs in database URLs for Python ConfigParser interpolation."""
@@ -141,19 +143,45 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "Orvian Assistant"
 
     # AI Configuration
+    # Chat providers are tried in LLM_PROVIDERS order (comma-separated, subset of
+    # gemini,groq,openai). A provider whose API key is missing is skipped.
+    LLM_PROVIDERS: str = "gemini,groq,openai"
+    GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GROQ_API_KEY: str | None = None
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
     OPENAI_API_KEY: str | None = None
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    # Exactly one embedding model is used for search; it never falls back. "deterministic"
+    # is an offline hashing embedder for tests and zero-cost evals only.
+    EMBEDDING_PROVIDER: Literal["openai", "deterministic"] = "openai"
     EMBEDDING_MODEL: str = "text-embedding-3-small"
     EMBEDDING_DIMENSIONS: int = Field(default=1536, ge=256, le=3072)
     RAG_TOP_K: int = Field(default=5, ge=1, le=8)
     RAG_MAX_COSINE_DISTANCE: float = Field(default=0.58, ge=0.05, le=1.5)
-    LLM_MODEL: str = "gpt-4o-mini"
     LLM_TIMEOUT_SECONDS: int = 30
-    LLM_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
+    # Per-provider SDK retries; kept low so the fallback chain moves on quickly.
+    LLM_MAX_RETRIES: int = Field(default=1, ge=0, le=5)
     LLM_MAX_TOOL_ITERATIONS: int = Field(default=5, ge=1, le=8)
     LLM_MAX_TOOL_CALLS: int = Field(default=8, ge=1, le=20)
     LLM_MAX_OUTPUT_TOKENS: int = Field(default=800, ge=64, le=4000)
     LLM_MAX_INPUT_TOKENS_PER_REQUEST: int = Field(default=16000, ge=1000, le=64000)
     CHAT_RATE_LIMIT: str = "10/minute"
+
+    @field_validator("LLM_PROVIDERS")
+    @classmethod
+    def validate_llm_providers(cls, v: str) -> str:
+        names = [n.strip().lower() for n in v.split(",") if n.strip()]
+        unknown = [n for n in names if n not in KNOWN_LLM_PROVIDERS]
+        if unknown:
+            raise ValueError(f"Unknown LLM provider(s): {', '.join(unknown)}")
+        if len(set(names)) != len(names):
+            raise ValueError("LLM_PROVIDERS must not repeat a provider.")
+        return ",".join(names)
+
+    @property
+    def llm_provider_order(self) -> list[str]:
+        return [n for n in self.LLM_PROVIDERS.split(",") if n]
 
     @field_validator("DATABASE_URL")
     @classmethod

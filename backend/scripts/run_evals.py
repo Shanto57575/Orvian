@@ -26,9 +26,10 @@ from sqlalchemy.pool import StaticPool
 from app.ai.embeddings import (
     DeterministicEmbeddingClient,
     EmbeddingClient,
-    OpenAIEmbeddingClient,
+    build_embedding_client,
 )
-from app.ai.llm import LLMClient, OpenAIChatClient
+from app.ai.llm import LLMClient
+from app.ai.providers import build_fallback_client
 from app.config import get_settings
 from app.db.models import Account, Customer, DocumentChunk, Invoice, Payment, PolicyDocument
 from app.db.session import Base
@@ -272,23 +273,11 @@ async def _main(args: argparse.Namespace) -> int:
     embedder: EmbeddingClient
 
     if args.live:
-        if not settings.OPENAI_API_KEY:
-            print("Error: --live requires OPENAI_API_KEY in backend/.env", file=sys.stderr)
+        live_llm = build_fallback_client(settings)
+        if live_llm is None:
+            print("Error: --live requires an LLM provider key in backend/.env", file=sys.stderr)
             return 2
-        live_llm = OpenAIChatClient(
-            api_key=settings.OPENAI_API_KEY,
-            model=settings.LLM_MODEL,
-            timeout_seconds=float(settings.LLM_TIMEOUT_SECONDS),
-            max_retries=settings.LLM_MAX_RETRIES,
-            max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS,
-        )
-        embedder = OpenAIEmbeddingClient(
-            api_key=settings.OPENAI_API_KEY,
-            model=settings.EMBEDDING_MODEL,
-            dimensions=settings.EMBEDDING_DIMENSIONS,
-            timeout_seconds=float(settings.LLM_TIMEOUT_SECONDS),
-            max_retries=settings.LLM_MAX_RETRIES,
-        )
+        embedder = build_embedding_client(settings)
     else:
         embedder = DeterministicEmbeddingClient(dimensions=settings.EMBEDDING_DIMENSIONS)
 

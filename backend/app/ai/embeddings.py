@@ -12,10 +12,13 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import openai
 from openai import AsyncOpenAI
+
+if TYPE_CHECKING:
+    from app.config import Settings
 
 
 class EmbeddingError(Exception):
@@ -249,3 +252,42 @@ class DeterministicEmbeddingClient:
         vectors = [self.embed_one(t) for t in texts]
         approx_tokens = sum(max(1, len(t.split())) for t in texts)
         return EmbeddingBatchResult(vectors=vectors, total_tokens=approx_tokens)
+
+
+class UnconfiguredEmbeddingClient:
+    """Stands in when the single configured embedding model has no API key.
+
+    Every call fails with ``EmbeddingError("not_configured")``, so document search reports
+    itself unavailable instead of silently switching to a different embedding model (whose
+    vectors would not be comparable with the stored ones).
+    """
+
+    def __init__(self, model: str, dimensions: int) -> None:
+        self._model = model
+        self._dimensions = dimensions
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def dimensions(self) -> int:
+        return self._dimensions
+
+    async def embed_texts(self, texts: Sequence[str]) -> EmbeddingBatchResult:
+        raise EmbeddingError("not_configured")
+
+
+def build_embedding_client(settings: "Settings") -> EmbeddingClient:
+    """The one embedding model used for both ingestion and search. It never falls back."""
+    if settings.EMBEDDING_PROVIDER == "deterministic":
+        return DeterministicEmbeddingClient(dimensions=settings.EMBEDDING_DIMENSIONS)
+    if not settings.OPENAI_API_KEY:
+        return UnconfiguredEmbeddingClient(settings.EMBEDDING_MODEL, settings.EMBEDDING_DIMENSIONS)
+    return OpenAIEmbeddingClient(
+        api_key=settings.OPENAI_API_KEY,
+        model=settings.EMBEDDING_MODEL,
+        dimensions=settings.EMBEDDING_DIMENSIONS,
+        timeout_seconds=float(settings.LLM_TIMEOUT_SECONDS),
+        max_retries=settings.LLM_MAX_RETRIES,
+    )
