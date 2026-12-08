@@ -121,3 +121,14 @@ def test_escape_alembic_url_escapes_percent_signs() -> None:
     assert "%%40" in escaped
     assert "%%25" in escaped
     assert escaped == raw_url.replace("%", "%%")
+
+
+def test_test_suite_ignores_local_env_file() -> None:
+    """Regression: a production-like backend/.env must not change test behaviour."""
+    from app.config import env_file_ignored, get_settings
+
+    assert env_file_ignored()
+    settings = get_settings()
+    assert settings.ENVIRONMENT == "test"
+    assert settings.SESSION_COOKIE_SECURE is False
+    assert settings.OPENAI_API_KEY is None

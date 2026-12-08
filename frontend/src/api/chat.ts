@@ -1,4 +1,4 @@
-import { apiRequest } from './auth'
+import { ApiError, apiRequest } from './auth'
 import type { ChatRequest, ChatResponse } from '../types/chat'
 
 export class ChatApiError extends Error {
@@ -13,6 +13,73 @@ export class ChatApiError extends Error {
   }
 }
 
+interface StructuredDetail {
+  code?: unknown
+  message?: unknown
+  correlation_id?: unknown
+}
+
+/** Map any failure from `apiRequest` to a user-facing ChatApiError (never raw JSON). */
+export function toChatApiError(err: unknown): ChatApiError {
+  if (err instanceof ChatApiError) return err
+
+  if (err instanceof ApiError) {
+    const detail = err.detail
+    if (detail && typeof detail === 'object') {
+      const d = detail as StructuredDetail
+      if (typeof d.message === 'string') {
+        return new ChatApiError(
+          d.message,
+          typeof d.code === 'string' ? d.code : 'error',
+          typeof d.correlation_id === 'string' ? d.correlation_id : undefined,
+        )
+      }
+    }
+    switch (err.status) {
+      case 401:
+        return new ChatApiError(
+          'Authentication required. Please sign in.',
+          'unauthorized',
+        )
+      case 403:
+        return new ChatApiError(
+          'Email verification required before accessing business data.',
+          'verification_required',
+        )
+      case 429:
+        return new ChatApiError(
+          'Rate limit exceeded. Please wait a minute before trying again.',
+          'rate_limited',
+        )
+      case 404:
+        return new ChatApiError(
+          'The assistant is not available on this server yet.',
+          'not_found',
+        )
+      default:
+        if (err.status >= 500) {
+          return new ChatApiError(
+            'The server is unavailable or waking up. Please try again shortly.',
+            'server_unavailable',
+          )
+        }
+        return new ChatApiError(err.message, 'error')
+    }
+  }
+
+  if (err instanceof TypeError) {
+    // fetch() rejects with TypeError on network failure.
+    return new ChatApiError(
+      'Cannot reach the server. Check your connection and try again.',
+      'network_error',
+    )
+  }
+
+  return new ChatApiError(
+    'An unexpected error occurred while communicating with the assistant.',
+  )
+}
+
 export const chatApi = {
   async sendMessage(request: ChatRequest): Promise<ChatResponse> {
     try {
@@ -21,45 +88,7 @@ export const chatApi = {
         body: JSON.stringify(request),
       })
     } catch (err: unknown) {
-      // Parse structured FastAPI HTTPException detail if available
-      if (err instanceof Error) {
-        try {
-          const parsed = JSON.parse(err.message)
-          if (parsed && typeof parsed === 'object') {
-            const code = parsed.code || 'error'
-            const message = parsed.message || err.message
-            const correlationId = parsed.correlation_id
-            throw new ChatApiError(message, code, correlationId)
-          }
-        } catch {
-          // err.message is not JSON; check for known status strings
-          if (err.message.includes('401')) {
-            throw new ChatApiError(
-              'Authentication required. Please sign in.',
-              'unauthorized',
-            )
-          }
-          if (
-            err.message.includes('403') ||
-            err.message.toLowerCase().includes('verification required')
-          ) {
-            throw new ChatApiError(
-              'Email verification required before accessing business data.',
-              'verification_required',
-            )
-          }
-          if (err.message.includes('429')) {
-            throw new ChatApiError(
-              'Rate limit exceeded. Please wait a minute before trying again.',
-              'rate_limited',
-            )
-          }
-          throw new ChatApiError(err.message)
-        }
-      }
-      throw new ChatApiError(
-        'An unexpected error occurred while communicating with the assistant.',
-      )
+      throw toChatApiError(err)
     }
   },
 }

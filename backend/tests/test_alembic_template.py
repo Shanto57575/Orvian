@@ -9,6 +9,10 @@ from typing import Any
 from mako.template import Template
 
 
+def _normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n")
+
+
 def _comma_filter(val: Any) -> str:
     if isinstance(val, (list, tuple, Sequence)) and not isinstance(val, str):
         return ", ".join(str(v) for v in val)
@@ -34,7 +38,8 @@ def test_alembic_template_renders_and_passes_ruff(tmp_path: Path) -> None:
     )
 
     migration_file = tmp_path / "test_migration.py"
-    migration_file.write_text(rendered, encoding="utf-8")
+    # Normalize CRLF (Windows checkouts) so text-mode writes do not double line endings.
+    migration_file.write_text(_normalize_newlines(rendered), encoding="utf-8", newline="\n")
 
     # 1. Run Ruff check on the rendered migration file using pyproject.toml
     check_result = subprocess.run(
@@ -99,7 +104,8 @@ def test_alembic_template_renders_and_passes_ruff_with_previous_revision(tmp_pat
     )
 
     migration_file = tmp_path / "test_migration_2.py"
-    migration_file.write_text(rendered, encoding="utf-8")
+    # Normalize CRLF (Windows checkouts) so text-mode writes do not double line endings.
+    migration_file.write_text(_normalize_newlines(rendered), encoding="utf-8", newline="\n")
 
     # 1. Run Ruff check using backend configuration
     check_result = subprocess.run(

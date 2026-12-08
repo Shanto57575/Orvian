@@ -12,6 +12,19 @@ export function getCsrfToken(): string | null {
   return match?.[1] ? decodeURIComponent(match[1]) : null
 }
 
+/** HTTP error from the API, keeping the status code and the raw `detail` payload. */
+export class ApiError extends Error {
+  status: number
+  detail: unknown
+
+  constructor(message: string, status: number, detail: unknown) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.detail = detail
+  }
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -45,17 +58,25 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     let errorMessage = `Request failed with status ${response.status}`
+    let detail: unknown = undefined
     if (data && typeof data === 'object' && 'detail' in data) {
-      const detail = (data as { detail: unknown }).detail
+      detail = (data as { detail: unknown }).detail
       if (typeof detail === 'string') {
         errorMessage = detail
+      } else if (
+        typeof detail === 'object' &&
+        detail !== null &&
+        'message' in detail &&
+        typeof (detail as { message: unknown }).message === 'string'
+      ) {
+        errorMessage = (detail as { message: string }).message
       } else if (typeof detail === 'object' && detail !== null) {
         errorMessage = JSON.stringify(detail)
       } else {
         errorMessage = String(detail)
       }
     }
-    throw new Error(errorMessage)
+    throw new ApiError(errorMessage, response.status, detail)
   }
 
   return data as T
