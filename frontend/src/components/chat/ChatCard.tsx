@@ -129,22 +129,28 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
   const [inputValue, setInputValue] = useState('')
   const [isLoading, setIsLoading] = useState(false)
 
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const conversationRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const canAsk = isAuthenticated && isVerified
 
+  // Bring the latest question to the top of the screen so its answer reads downward from
+  // there, rather than jumping to the end of a long answer.
   useEffect(() => {
-    if (
-      messages.length > 0 &&
-      typeof messagesEndRef.current?.scrollIntoView === 'function'
-    ) {
-      messagesEndRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'end',
+    const questions = conversationRef.current?.querySelectorAll<HTMLElement>(
+      '[data-chat-question]',
+    )
+    const latest = questions?.[questions.length - 1]
+    if (typeof latest?.scrollIntoView === 'function') {
+      const reduceMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      latest.scrollIntoView({
+        behavior: reduceMotion ? 'auto' : 'smooth',
+        block: 'start',
       })
     }
-  }, [messages, isLoading])
+  }, [messages])
 
   // Leaving (sign-out, account switch) abandons any question still in flight.
   useEffect(() => () => abortRef.current?.abort(), [])
@@ -207,7 +213,9 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
     } finally {
       if (abortRef.current === controller) abortRef.current = null
       setIsLoading(false)
-      requestAnimationFrame(() => textareaRef.current?.focus())
+      requestAnimationFrame(() =>
+        textareaRef.current?.focus({ preventScroll: true }),
+      )
     }
   }
 
@@ -229,7 +237,7 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
       : 'Ask about customer balances, invoices or policies…'
 
   return (
-    <div className="flex h-[min(780px,calc(100dvh-8rem))] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+    <div className="flex min-h-[min(780px,calc(100dvh-8rem))] flex-col rounded-2xl border border-line bg-surface shadow-card">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
@@ -263,7 +271,8 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
 
       {/* Conversation */}
       <div
-        className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-5"
+        ref={conversationRef}
+        className="flex-1 space-y-5 px-4 py-5 sm:px-5"
         aria-live="polite"
         aria-busy={isLoading}
       >
@@ -370,7 +379,11 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
 
         {messages.map((msg) =>
           msg.role === 'user' ? (
-            <div key={msg.id} className="flex justify-end">
+            <div
+              key={msg.id}
+              data-chat-question
+              className="flex scroll-mt-24 justify-end"
+            >
               <div className="max-w-[88%] rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-white sm:max-w-[80%]">
                 {msg.content}
               </div>
@@ -451,8 +464,6 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
             <span>Looking up the data and policies…</span>
           </div>
         )}
-
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Composer */}
@@ -461,7 +472,7 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
           e.preventDefault()
           void handleSend()
         }}
-        className="border-t border-line bg-canvas/60 p-3 sm:p-4"
+        className="sticky bottom-0 z-10 rounded-b-2xl border-t border-line bg-surface p-3 sm:p-4"
       >
         <div className="relative">
           <label htmlFor="chat-input" className="sr-only">
