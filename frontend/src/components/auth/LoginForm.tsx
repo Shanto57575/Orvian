@@ -109,7 +109,7 @@ export function LoginForm({
             inputMode="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@company.com"
+            placeholder="name@company.com"
           />
           <PasswordField
             id="login-password"
@@ -118,7 +118,7 @@ export function LoginForm({
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Your password"
+            placeholder="Enter your password"
             labelAction={
               <Button
                 variant="link"

@@ -88,7 +88,7 @@ export function ForgotPasswordModal({
             disabled={isSubmitting}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@company.com"
+            placeholder="name@company.com"
           />
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button
