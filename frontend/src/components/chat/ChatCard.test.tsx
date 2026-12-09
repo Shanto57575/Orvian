@@ -414,4 +414,42 @@ describe('ChatCard AI Operations Analyst', () => {
     expect(onOpenAuth).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
   })
+
+  it('scrolls with the page and brings the latest question to the top', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    vi.spyOn(chatApi, 'sendMessage').mockResolvedValueOnce({
+      answer: 'Two invoices are overdue.',
+      status: 'ok',
+      as_of: '2026-10-22',
+      correlation_id: 'corr-scroll',
+      tool_calls: [],
+    })
+
+    renderWithAuth(<ChatCard onOpenAuth={vi.fn()} onOpenOtp={vi.fn()} />, {
+      user: mockVerifiedUser,
+      isAuthenticated: true,
+      isVerified: true,
+    })
+
+    // A scroll box nested in the scrolling page traps the mouse wheel.
+    const conversation = document.querySelector('[aria-live="polite"]')
+    expect(conversation).not.toHaveClass('overflow-y-auto')
+    expect(conversation).not.toHaveClass('overscroll-contain')
+
+    fireEvent.change(screen.getByLabelText('Your question'), {
+      target: { value: 'Which invoices are overdue?' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    await screen.findByText('Two invoices are overdue.')
+    const question = screen
+      .getByText('Which invoices are overdue?')
+      .closest('[data-chat-question]')
+    expect(question).not.toBeNull()
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(question)
+    expect(scrollIntoView).toHaveBeenLastCalledWith(
+      expect.objectContaining({ block: 'start' }),
+    )
+  })
 })
