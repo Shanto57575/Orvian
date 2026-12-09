@@ -5,6 +5,10 @@ Usage (from backend/):
     uv run python -m scripts.seed_business_data --demo-user   # shared "Try demo" identity
     uv run python -m scripts.seed_business_data --seed 42 --anchor-date 2026-10-15 --dry-run
 
+The anchor date is the snapshot's "today": the last invoices are issued just before it and
+aging is computed from it. It defaults to ``DEMO_AS_OF_DATE`` when set (so the API's frozen
+demo date and the data agree), otherwise to today's UTC date.
+
 Guarantees:
 - Deterministic: same ``--seed`` and ``--anchor-date`` always produce identical rows and IDs.
 - Idempotent: re-running replaces only the demo account's customers/invoices/payments inside
@@ -361,6 +365,11 @@ async def seed_demo_data(
     )
 
 
+def resolve_anchor(explicit: date | None, demo_as_of: date | None, today: date) -> date:
+    """The snapshot date: ``--anchor-date``, else ``DEMO_AS_OF_DATE``, else today."""
+    return explicit or demo_as_of or today
+
+
 async def ensure_demo_user(session: AsyncSession, account: Account, email: str) -> User:
     """Create or refresh the shared, passwordless, read-only demo user for ``account``."""
     if not account.is_demo:
@@ -389,6 +398,7 @@ async def _main(args: argparse.Namespace) -> int:
     from app.db.session import AsyncSessionLocal, async_engine
 
     settings = get_settings()
+    anchor = resolve_anchor(args.anchor_date, settings.DEMO_AS_OF_DATE, datetime.now(UTC).date())
     if settings.ENVIRONMENT == "production":
         print("Refusing to seed synthetic data with ENVIRONMENT=production.", file=sys.stderr)
         return 2
@@ -398,7 +408,7 @@ async def _main(args: argparse.Namespace) -> int:
                 report = await seed_demo_data(
                     session,
                     seed=args.seed,
-                    anchor=args.anchor_date,
+                    anchor=anchor,
                     member_email=args.member,
                     demo_user_email=settings.DEMO_USER_EMAIL if args.demo_user else None,
                 )
@@ -417,7 +427,8 @@ async def _main(args: argparse.Namespace) -> int:
 
     mode = "DRY RUN (rolled back)" if args.dry_run else "committed"
     print(
-        f"Seed {mode}: account={report.account_id} customers={report.customers} "
+        f"Seed {mode}: account={report.account_id} anchor={anchor.isoformat()} "
+        f"customers={report.customers} "
         f"invoices={report.invoices} payments={report.payments} "
         f"member={report.member_email or '-'}"
     )
@@ -427,7 +438,12 @@ async def _main(args: argparse.Namespace) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed synthetic Orvian demo business data.")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
-    parser.add_argument("--anchor-date", type=date.fromisoformat, default=DEFAULT_ANCHOR)
+    parser.add_argument(
+        "--anchor-date",
+        type=date.fromisoformat,
+        default=None,
+        help="Snapshot date (YYYY-MM-DD). Default: DEMO_AS_OF_DATE, else today (UTC).",
+    )
     parser.add_argument("--member", help="Email of an existing verified user to grant access.")
     parser.add_argument(
         "--demo-user",

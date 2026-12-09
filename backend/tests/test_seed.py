@@ -100,3 +100,25 @@ async def test_seed_demo_data_member_assignment(db_session: AsyncSession) -> Non
     ).scalar_one()
 
     assert refreshed_user.account_id == report.account_id
+
+
+def test_resolve_anchor_precedence() -> None:
+    from datetime import date
+
+    from scripts.seed_business_data import resolve_anchor
+
+    explicit, frozen, today = date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 1)
+    assert resolve_anchor(explicit, frozen, today) == explicit
+    assert resolve_anchor(None, frozen, today) == frozen
+    assert resolve_anchor(None, None, today) == today
+
+
+def test_dataset_never_issues_invoices_after_anchor() -> None:
+    from datetime import date
+
+    anchor = date(2026, 12, 9)
+    _, invoices, payments = generate_dataset(DEFAULT_SEED, anchor, uuid.uuid4())
+    assert max(i["issue_date"] for i in invoices) <= anchor
+    assert max(p["paid_on"] for p in payments) <= anchor
+    # Fresh data: invoices exist in the anchor's own month.
+    assert any(i["issue_date"].replace(day=1) == anchor.replace(day=1) for i in invoices)
