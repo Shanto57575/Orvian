@@ -9,7 +9,7 @@ const VARIANTS: Record<Variant, string> = {
   primary:
     'bg-brand-600 text-white shadow-sm hover:bg-brand-700 active:bg-brand-800',
   secondary:
-    'border border-line-strong bg-surface text-ink hover:border-ink-faint hover:bg-sand/60',
+    'border border-line-strong bg-surface text-ink hover:border-brand-400 hover:bg-brand-50 hover:text-brand-700',
   ghost: 'text-ink-muted hover:bg-sand hover:text-ink',
   dark: 'bg-ink text-white shadow-sm hover:bg-ink-soft',
   link: 'px-0! py-0! h-auto! font-semibold text-brand-700 underline-offset-4 hover:underline hover:text-brand-800',

@@ -235,7 +235,7 @@ export function VerifyOtpModal({
                   'focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 focus:outline-none disabled:opacity-50',
                   digit
                     ? 'border-brand-500 bg-brand-50'
-                    : 'border-line-strong bg-canvas hover:border-ink-faint/60',
+                    : 'border-line-strong bg-canvas hover:border-brand-400',
                 )}
               />
             ))}
