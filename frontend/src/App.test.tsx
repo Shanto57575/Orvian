@@ -13,25 +13,25 @@ describe('App Authentication & Shell', () => {
     render(<App />)
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      'Synthetic Business Data Assistant',
+      'Business answers you can check',
     )
     expect(screen.getByText('Ask Orvian')).toBeInTheDocument()
     expect(screen.getByText('How it answers')).toBeInTheDocument()
-    expect(screen.getByText('Synthetic Business Data Only')).toBeInTheDocument()
+    expect(screen.getByText('Synthetic data only')).toBeInTheDocument()
     expect(document.title === '' || document.title === 'Orvian').toBe(true)
   })
 
-  it('renders Sign In button when unauthenticated', () => {
+  it('renders Sign In button when unauthenticated', async () => {
     render(<App />)
 
-    const signInButton = screen.getByRole('button', { name: /sign in/i })
+    const signInButton = await screen.findByRole('button', { name: /sign in/i })
     expect(signInButton).toBeInTheDocument()
   })
 
-  it('opens login dialog when Sign In is clicked and allows toggling to register', () => {
+  it('opens login dialog when Sign In is clicked and allows toggling to register', async () => {
     render(<App />)
 
-    const signInButton = screen.getByRole('button', { name: /sign in/i })
+    const signInButton = await screen.findByRole('button', { name: /sign in/i })
     fireEvent.click(signInButton)
 
     // Check login modal appeared
@@ -39,7 +39,8 @@ describe('App Authentication & Shell', () => {
       screen.getByRole('heading', { name: /sign in to orvian/i }),
     ).toBeInTheDocument()
     expect(screen.getByLabelText(/email address/i)).toBeInTheDocument()
-    expect(screen.getByLabelText(/password/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^password$/i)).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true')
 
     // Switch to registration form
     const createAccountButton = screen.getByRole('button', {
@@ -53,7 +54,7 @@ describe('App Authentication & Shell', () => {
     expect(screen.getByLabelText(/confirm password/i)).toBeInTheDocument()
   })
 
-  it('initiates Google login via direct browser navigation', () => {
+  it('initiates Google login via direct browser navigation', async () => {
     Object.defineProperty(window, 'location', {
       value: { ...window.location, href: '' },
       writable: true,
@@ -61,10 +62,12 @@ describe('App Authentication & Shell', () => {
     })
 
     render(<App />)
-    const signInButton = screen.getByRole('button', { name: /sign in/i })
+    const signInButton = await screen.findByRole('button', { name: /sign in/i })
     fireEvent.click(signInButton)
 
-    const googleBtn = screen.getByRole('button', { name: /google account/i })
+    const googleBtn = screen.getByRole('button', {
+      name: /continue with google/i,
+    })
     fireEvent.click(googleBtn)
 
     expect(window.location.href).toBe('/api/v1/auth/google/login')

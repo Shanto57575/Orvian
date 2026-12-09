@@ -63,7 +63,7 @@ export interface ChatMessageItem {
   id: string
   role: 'user' | 'assistant'
   content: string
-  status?: ChatResponseStatus | 'error'
+  status?: ChatResponseStatus | 'error' | 'stopped'
   as_of?: string
   tool_calls?: ToolCallTrace[]
   citations?: DocumentCitation[]

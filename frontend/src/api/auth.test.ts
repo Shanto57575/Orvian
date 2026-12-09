@@ -48,4 +48,52 @@ describe('apiRequest security headers', () => {
     await apiRequest('/api/v1/auth/me')
     expect(lastHeaders(fetchMock).has('X-CSRF-Token')).toBe(false)
   })
+
+  it('repairs a stale CSRF cookie via /auth/me and retries once', async () => {
+    document.cookie = 'orvian_csrf=stale; path=/'
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, _init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/auth/me')) {
+          document.cookie = 'orvian_csrf=fresh; path=/'
+          return new Response('{}', { status: 200 })
+        }
+        const sent = new Headers(_init?.headers).get('X-CSRF-Token')
+        if (sent === 'fresh') {
+          return new Response('{"ok": true}', {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(
+          JSON.stringify({
+            detail: 'CSRF validation failed. Missing or invalid X-CSRF-Token.',
+          }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        )
+      },
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      apiRequest('/api/v1/chat', { method: 'POST', body: '{}' }),
+    ).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not loop when the CSRF retry also fails', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith('/auth/me')
+        ? new Response('{}', { status: 200 })
+        : new Response(JSON.stringify({ detail: 'CSRF validation failed.' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(
+      apiRequest('/api/v1/auth/logout', { method: 'POST' }),
+    ).rejects.toMatchObject({ status: 403 })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
 })

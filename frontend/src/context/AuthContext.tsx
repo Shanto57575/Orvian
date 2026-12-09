@@ -49,6 +49,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
   })
 
+  const logoutMutation = useMutation({
+    mutationFn: authApi.logout,
+    onSuccess: () => {
+      queryClient.setQueryData(['auth', 'me'], null)
+    },
+  })
+
+  const logoutAllMutation = useMutation({
+    mutationFn: authApi.logoutAll,
+    onSuccess: () => {
+      queryClient.setQueryData(['auth', 'me'], null)
+    },
+  })
+
+  // Any sign-in or sign-out in flight. Other auth controls disable themselves meanwhile, so
+  // two flows can never race (e.g. demo login finishing after a password login).
+  const isAuthBusy =
+    loginMutation.isPending ||
+    demoLoginMutation.isPending ||
+    registerMutation.isPending ||
+    verifyOtpMutation.isPending ||
+    logoutMutation.isPending ||
+    logoutAllMutation.isPending
+
   const login = useCallback(
     async (credentials: { email: string; password: string }) => {
       await loginMutation.mutateAsync(credentials)
@@ -79,15 +103,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [verifyOtpMutation],
   )
 
+  const { mutateAsync: logoutAsync } = logoutMutation
   const logout = useCallback(async () => {
-    await authApi.logout()
-    queryClient.setQueryData(['auth', 'me'], null)
-  }, [queryClient])
+    await logoutAsync()
+  }, [logoutAsync])
 
+  const { mutateAsync: logoutAllAsync } = logoutAllMutation
   const logoutAll = useCallback(async () => {
-    await authApi.logoutAll()
-    queryClient.setQueryData(['auth', 'me'], null)
-  }, [queryClient])
+    await logoutAllAsync()
+  }, [logoutAllAsync])
 
   const refetchUser = useCallback(async () => {
     await refetch()
@@ -100,6 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: Boolean(user),
       isVerified: Boolean(user?.is_verified),
       isDemo: user?.role === 'demo',
+      isAuthBusy,
       login,
       demoLogin,
       register,
@@ -111,6 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       user,
       isLoading,
+      isAuthBusy,
       login,
       demoLogin,
       register,

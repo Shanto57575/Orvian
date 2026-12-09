@@ -25,9 +25,27 @@ export class ApiError extends Error {
   }
 }
 
+const UNSAFE_METHODS = ['POST', 'PUT', 'DELETE', 'PATCH']
+
+function isCsrfRejection(status: number, detail: unknown): boolean {
+  return (
+    status === 403 &&
+    typeof detail === 'string' &&
+    detail.startsWith('CSRF validation failed')
+  )
+}
+
+/**
+ * Fetch JSON from our API with cookies, the CSRF header on state-changing requests, and a
+ * marker header that cross-site forms cannot send.
+ *
+ * If the server rejects the CSRF token (e.g. a tab left open across a deploy, or a cookie
+ * from an older session), GET /auth/me re-issues it and the request is retried once.
+ */
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
+  retryOnCsrf = true,
 ): Promise<T> {
   const headers = new Headers(options.headers || {})
   headers.set('Accept', 'application/json')
@@ -36,7 +54,7 @@ export async function apiRequest<T>(
   headers.set('X-Requested-With', 'XMLHttpRequest')
 
   const method = (options.method || 'GET').toUpperCase()
-  if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
+  if (UNSAFE_METHODS.includes(method)) {
     const csrfToken = getCsrfToken()
     if (csrfToken) {
       headers.set('X-CSRF-Token', csrfToken)
@@ -78,6 +96,21 @@ export async function apiRequest<T>(
       } else {
         errorMessage = String(detail)
       }
+    }
+    if (
+      retryOnCsrf &&
+      UNSAFE_METHODS.includes(method) &&
+      isCsrfRejection(response.status, detail)
+    ) {
+      const refreshed = await fetch('/api/v1/auth/me', {
+        headers: {
+          Accept: 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        credentials: 'include',
+        signal: options.signal,
+      })
+      if (refreshed.ok) return apiRequest<T>(endpoint, options, false)
     }
     throw new ApiError(errorMessage, response.status, detail)
   }

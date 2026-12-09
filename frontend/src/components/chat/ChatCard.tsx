@@ -3,17 +3,23 @@ import {
   AlertCircle,
   ArrowUp,
   CheckCircle2,
+  CircleStop,
   Database,
-  Loader2,
-  Mail,
+  KeyRound,
+  LogIn,
+  MessageSquareText,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Square,
 } from 'lucide-react'
 import { chatApi, ChatApiError } from '../../api/chat'
 import { useAuth } from '../../context/useAuth'
+import { cn } from '../../lib/utils'
 import type { ChatMessageItem } from '../../types/chat'
 import { TryDemoButton } from '../auth/TryDemoButton'
+import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Spinner'
 import { AnswerMeta } from './AnswerMeta'
 import { CitationList } from './CitationList'
 import { ToolTraceCard } from './ToolTraceCard'
@@ -24,6 +30,8 @@ const SUGGESTED_QUESTIONS = [
   'Which overdue invoices breach company collections policy and what tier applies?',
   'What is our policy on accepting cryptocurrency for pet insurance claims?',
 ]
+
+const MAX_CHARS = 2000
 
 interface ChatCardProps {
   onOpenAuth: () => void
@@ -43,47 +51,65 @@ function nowLabel(): string {
   })
 }
 
-function StatusBadge({ status }: { status?: string }) {
-  const base =
-    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold'
+const BADGE =
+  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold'
+
+function StatusBadge({ status }: { status?: ChatMessageItem['status'] }) {
   switch (status) {
     case 'ok':
       return (
         <span
-          className={`${base} border-emerald-200 bg-emerald-50 text-emerald-700`}
+          className={cn(
+            BADGE,
+            'border-emerald-200 bg-emerald-50 text-emerald-800',
+          )}
         >
-          <CheckCircle2 className="h-3 w-3" />
+          <CheckCircle2 className="h-3 w-3" aria-hidden />
           Grounded answer
         </span>
       )
     case 'no_data':
       return (
-        <span className={`${base} border-blue-200 bg-blue-50 text-blue-700`}>
-          <Database className="h-3 w-3" />
+        <span className={cn(BADGE, 'border-line-strong bg-sand text-ink-soft')}>
+          <Database className="h-3 w-3" aria-hidden />
           No data
         </span>
       )
     case 'limit_reached':
       return (
-        <span className={`${base} border-amber-200 bg-amber-50 text-amber-700`}>
-          <AlertCircle className="h-3 w-3" />
+        <span
+          className={cn(BADGE, 'border-amber-200 bg-amber-50 text-amber-800')}
+        >
+          <AlertCircle className="h-3 w-3" aria-hidden />
           Stopped at lookup limit
         </span>
       )
     case 'ungrounded':
       return (
         <span
-          className={`${base} border-purple-200 bg-purple-50 text-purple-700`}
+          className={cn(
+            BADGE,
+            'border-violet-200 bg-violet-50 text-violet-800',
+          )}
         >
-          <ShieldAlert className="h-3 w-3" />
+          <ShieldAlert className="h-3 w-3" aria-hidden />
           Abstained: unsupported
         </span>
       )
     case 'error':
       return (
-        <span className={`${base} border-rose-200 bg-rose-50 text-rose-700`}>
-          <AlertCircle className="h-3 w-3" />
+        <span className={cn(BADGE, 'border-rose-200 bg-rose-50 text-rose-800')}>
+          <AlertCircle className="h-3 w-3" aria-hidden />
           Error
+        </span>
+      )
+    case 'stopped':
+      return (
+        <span
+          className={cn(BADGE, 'border-line-strong bg-sand text-ink-muted')}
+        >
+          <CircleStop className="h-3 w-3" aria-hidden />
+          Stopped
         </span>
       )
     default:
@@ -92,18 +118,20 @@ function StatusBadge({ status }: { status?: string }) {
 }
 
 export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
-  const { isAuthenticated, isVerified, isDemo } = useAuth()
+  const {
+    isAuthenticated,
+    isVerified,
+    isDemo,
+    isLoading: isAuthLoading,
+    isAuthBusy,
+  } = useAuth()
   const [messages, setMessages] = useState<ChatMessageItem[]>([])
   const [inputValue, setInputValue] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [apiError, setApiError] = useState<{
-    message: string
-    code?: string
-    correlationId?: string
-  } | null>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
   const canAsk = isAuthenticated && isVerified
 
   useEffect(() => {
@@ -111,15 +139,22 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
       messages.length > 0 &&
       typeof messagesEndRef.current?.scrollIntoView === 'function'
     ) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' })
+      messagesEndRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'end',
+      })
     }
   }, [messages, isLoading])
 
+  // Leaving (sign-out, account switch) abandons any question still in flight.
+  useEffect(() => () => abortRef.current?.abort(), [])
+
   const handleSend = async (messageText?: string) => {
     const textToSend = (messageText ?? inputValue).trim()
-    if (!textToSend || isLoading) return
+    if (!textToSend || isLoading || !canAsk) return
 
-    setApiError(null)
+    const controller = new AbortController()
+    abortRef.current = controller
     setMessages((prev) => [
       ...prev,
       { id: newId(), role: 'user', content: textToSend, timestamp: nowLabel() },
@@ -128,7 +163,10 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
     setIsLoading(true)
 
     try {
-      const response = await chatApi.sendMessage({ message: textToSend })
+      const response = await chatApi.sendMessage(
+        { message: textToSend },
+        controller.signal,
+      )
       setMessages((prev) => [
         ...prev,
         {
@@ -153,138 +191,182 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
                 ? err.message
                 : 'An unexpected error occurred.',
             )
-      setApiError({
-        message: chatErr.message,
-        code: chatErr.code,
-        correlationId: chatErr.correlationId,
-      })
+      const stopped = chatErr.code === 'cancelled'
       setMessages((prev) => [
         ...prev,
         {
           id: newId(1),
           role: 'assistant',
           content: chatErr.message,
-          status: 'error',
+          status: stopped ? 'stopped' : 'error',
           correlation_id: chatErr.correlationId,
           timestamp: nowLabel(),
-          error: chatErr.code,
+          error: stopped ? undefined : chatErr.code,
         },
       ])
     } finally {
+      if (abortRef.current === controller) abortRef.current = null
       setIsLoading(false)
-      textareaRef.current?.focus()
+      requestAnimationFrame(() => textareaRef.current?.focus())
     }
   }
 
+  const handleStop = () => {
+    abortRef.current?.abort()
+  }
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void handleSend()
     }
   }
 
+  const placeholder = !isAuthenticated
+    ? 'Try the demo or sign in to ask a question'
+    : !isVerified
+      ? 'Verify your email to start asking questions'
+      : 'Ask about customer balances, invoices or policies…'
+
   return (
-    <div className="flex h-[min(760px,calc(100vh-10rem))] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="flex h-[min(780px,calc(100dvh-8rem))] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
       {/* Header */}
-      <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-5 py-3.5">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900">Ask Orvian</h2>
-          <p className="truncate text-xs text-slate-500">
-            Read-only database tools + cited policy documents. If the evidence
-            is missing, it says so.
-          </p>
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 sm:flex">
+            <MessageSquareText className="h-4.5 w-4.5" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-bold text-ink">Ask Orvian</h2>
+            <p className="truncate text-xs text-ink-muted">
+              Read-only data tools and cited policy documents
+            </p>
+          </div>
         </div>
         {messages.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              setMessages([])
-              setApiError(null)
-            }}
-            className="cursor-pointer inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-            title="Reset conversation history"
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setMessages([])}
+            disabled={isLoading}
+            title={
+              isLoading
+                ? 'Wait for the answer or stop it first'
+                : 'Remove all messages from this conversation'
+            }
+            icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden />}
           >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Clear chat</span>
-          </button>
+            Clear chat
+          </Button>
         )}
       </div>
 
       {/* Conversation */}
-      <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-        {!isAuthenticated && (
-          <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700 sm:flex-row sm:items-center sm:justify-between">
+      <div
+        className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-5 sm:px-5"
+        aria-live="polite"
+        aria-busy={isLoading}
+      >
+        {isAuthLoading && (
+          <div
+            role="status"
+            className="flex items-center gap-2.5 rounded-xl bg-sand/70 px-4 py-3 text-sm text-ink-muted"
+          >
+            <Spinner className="text-brand-600" />
+            Checking your session…
+          </div>
+        )}
+
+        {!isAuthLoading && !isAuthenticated && (
+          <div className="flex flex-col gap-4 rounded-2xl border border-brand-100 bg-brand-50 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div>
-              <p className="text-sm font-semibold text-slate-900">
+              <p className="text-[15px] font-semibold text-ink">
                 Sign in to ask questions
               </p>
-              <p className="mt-0.5 leading-relaxed">
+              <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
                 The demo account is read-only and holds synthetic invoices,
                 customers and policy documents.
               </p>
             </div>
-            <div className="flex shrink-0 items-start gap-2">
+            <div className="flex shrink-0 flex-wrap items-start gap-2">
               <TryDemoButton />
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={onOpenAuth}
-                className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                disabled={isAuthBusy}
+                icon={<LogIn className="h-3.5 w-3.5" aria-hidden />}
               >
                 Log in
-              </button>
+              </Button>
             </div>
           </div>
         )}
 
         {isAuthenticated && !isVerified && (
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+          <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
-              <Mail className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+              <KeyRound
+                className="mt-0.5 h-5 w-5 shrink-0 text-amber-600"
+                aria-hidden
+              />
               <div>
-                <p className="text-sm font-semibold text-amber-950">
-                  Email Verification Required
+                <p className="text-[15px] font-semibold text-amber-950">
+                  Email verification required
                 </p>
-                <p className="mt-0.5 leading-relaxed text-amber-800">
+                <p className="mt-0.5 text-[13px] leading-relaxed text-amber-900">
                   Enter the 6-digit code from your email to start asking
                   questions.
                 </p>
               </div>
             </div>
-            <button
-              type="button"
+            <Button
+              size="sm"
               onClick={onOpenOtp}
-              className="cursor-pointer shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700"
+              className="self-start sm:self-auto"
             >
-              Verify Email
-            </button>
+              Verify email
+            </Button>
           </div>
         )}
 
         {isDemo && messages.length === 0 && (
-          <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+          <p className="flex items-center gap-1.5 text-xs text-ink-muted">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
             You are using the shared read-only demo account. All data is
             synthetic.
           </p>
         )}
 
         {messages.length === 0 && (
-          <div className="mx-auto max-w-2xl pt-4">
-            <h3 className="text-base font-semibold text-slate-900">
-              Ask Business Questions
+          <div className="mx-auto max-w-2xl pt-2">
+            <h3 className="text-lg font-bold tracking-tight text-ink">
+              Ask business questions
             </h3>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+            <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
               Answers come only from allowlisted, read-only tools and retrieved
               policy excerpts. No model-generated SQL is ever executed.
             </p>
-            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {SUGGESTED_QUESTIONS.map((question) => (
                 <button
                   key={question}
                   type="button"
-                  disabled={!canAsk || isLoading}
-                  onClick={() => void handleSend(question)}
-                  className="cursor-pointer rounded-xl border border-slate-200 bg-white p-3 text-left text-xs leading-snug text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={isLoading || isAuthLoading}
+                  title={
+                    canAsk
+                      ? undefined
+                      : isAuthenticated
+                        ? 'Verify your email to ask this'
+                        : 'Sign in to ask this'
+                  }
+                  onClick={() => {
+                    // Signed out or unverified: take the user to the step that unlocks it.
+                    if (canAsk) void handleSend(question)
+                    else if (isAuthenticated) onOpenOtp()
+                    else onOpenAuth()
+                  }}
+                  className="cursor-pointer group rounded-xl border border-line bg-canvas p-3.5 text-left text-[13px] leading-snug text-ink-soft transition-colors hover:border-brand-200 hover:bg-brand-50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:bg-canvas"
                 >
                   {question}
                 </button>
@@ -296,33 +378,55 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
         {messages.map((msg) =>
           msg.role === 'user' ? (
             <div key={msg.id} className="flex justify-end">
-              <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-slate-900 px-4 py-2.5 text-sm text-white">
+              <div className="max-w-[88%] rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-white sm:max-w-[80%]">
                 {msg.content}
               </div>
             </div>
           ) : (
             <article
               key={msg.id}
-              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4"
+              className={cn(
+                'space-y-3 rounded-2xl border p-4',
+                msg.status === 'error'
+                  ? 'border-rose-200 bg-rose-50/60'
+                  : msg.status === 'stopped'
+                    ? 'border-dashed border-line-strong bg-canvas'
+                    : 'border-line bg-surface',
+              )}
             >
               <div className="flex items-center justify-between gap-2">
                 <StatusBadge status={msg.status} />
-                <span className="font-mono text-[10px] text-slate-400">
+                <span className="text-[11px] text-ink-faint tabular-nums">
                   {msg.timestamp}
                 </span>
               </div>
 
-              <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+              <div
+                className={cn(
+                  'text-sm leading-relaxed break-words whitespace-pre-wrap',
+                  msg.status === 'error'
+                    ? 'text-rose-900'
+                    : msg.status === 'stopped'
+                      ? 'text-ink-muted'
+                      : 'text-ink',
+                )}
+              >
                 {msg.content}
               </div>
+
+              {msg.status === 'error' && msg.correlation_id && (
+                <p className="font-mono text-[11px] text-rose-700">
+                  Request ID: {msg.correlation_id}
+                </p>
+              )}
 
               {msg.citations && msg.citations.length > 0 && (
                 <CitationList citations={msg.citations} />
               )}
 
               {msg.tool_calls && msg.tool_calls.length > 0 && (
-                <details className="group border-t border-slate-100 pt-2">
-                  <summary className="cursor-pointer select-none text-[11px] font-medium text-slate-500 hover:text-slate-800">
+                <details className="group border-t border-line pt-2.5">
+                  <summary className="cursor-pointer text-xs font-semibold text-ink-muted select-none hover:text-ink">
                     Tool calls ({msg.tool_calls.length})
                   </summary>
                   <div className="mt-2 space-y-1.5">
@@ -337,7 +441,7 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
               )}
 
               {msg.usage && (
-                <div className="border-t border-slate-100 pt-2">
+                <div className="border-t border-line pt-2.5">
                   <AnswerMeta usage={msg.usage} />
                 </div>
               )}
@@ -346,26 +450,12 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
         )}
 
         {isLoading && (
-          <div className="flex items-center gap-2.5 text-xs text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin" />
+          <div
+            role="status"
+            className="flex w-fit items-center gap-2.5 rounded-2xl border border-line bg-canvas px-4 py-3 text-[13px] text-ink-muted"
+          >
+            <Spinner className="text-brand-600" />
             <span>Looking up the data and policies…</span>
-          </div>
-        )}
-
-        {apiError && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-            <div>
-              <p className="font-semibold text-rose-950">
-                Query Failed: {apiError.code || 'Error'}
-              </p>
-              <p className="mt-0.5 text-rose-800">{apiError.message}</p>
-              {apiError.correlationId && (
-                <p className="mt-1 font-mono text-[10px] text-rose-600">
-                  Request ID: {apiError.correlationId}
-                </p>
-              )}
-            </div>
           </div>
         )}
 
@@ -378,7 +468,7 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
           e.preventDefault()
           void handleSend()
         }}
-        className="border-t border-slate-100 p-3"
+        className="border-t border-line bg-canvas/60 p-3 sm:p-4"
       >
         <div className="relative">
           <label htmlFor="chat-input" className="sr-only">
@@ -391,38 +481,44 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={handleKeyDown}
             disabled={!canAsk || isLoading}
-            placeholder={
-              !isAuthenticated
-                ? 'Try the demo or sign in to ask business questions...'
-                : !isVerified
-                  ? 'Email verification required before sending queries...'
-                  : 'Ask about customer balances, invoices, collected revenue, or company policies...'
-            }
+            placeholder={placeholder}
             rows={2}
-            maxLength={2000}
-            className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-14 text-sm text-slate-900 transition placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-200 disabled:opacity-50"
+            maxLength={MAX_CHARS}
+            className="block w-full resize-none rounded-xl border border-line-strong bg-surface py-3 pr-14 pl-3.5 text-[15px] leading-relaxed text-ink transition-colors placeholder:text-ink-faint/80 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 focus:outline-none disabled:cursor-not-allowed disabled:bg-sand/50 sm:text-sm"
           />
-          <button
-            type="submit"
-            disabled={!inputValue.trim() || !canAsk || isLoading}
-            className="cursor-pointer absolute bottom-3 right-2.5 flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white transition hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed"
-            aria-label="Send message"
-          >
-            {isLoading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <ArrowUp className="h-4 w-4" />
-            )}
-          </button>
+          {isLoading ? (
+            <button
+              type="button"
+              onClick={handleStop}
+              className="cursor-pointer absolute right-2.5 bottom-2.5 flex h-9 w-9 items-center justify-center rounded-lg bg-ink text-white transition-colors hover:bg-ink-soft"
+              aria-label="Stop answering"
+              title="Stop answering"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!inputValue.trim() || !canAsk}
+              className="cursor-pointer absolute right-2.5 bottom-2.5 flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-line-strong disabled:text-white"
+              aria-label="Send message"
+            >
+              <ArrowUp className="h-4 w-4" aria-hidden />
+            </button>
+          )}
         </div>
-        <div className="mt-1 flex justify-between px-1 text-[11px] text-slate-400">
-          <span>Enter to send · Shift + Enter for a new line</span>
+        <div className="mt-1.5 flex justify-between gap-3 px-1 text-[11px] text-ink-faint">
+          <span className="hidden sm:inline">
+            Enter to send, Shift + Enter for a new line
+          </span>
           <span
-            className={
-              inputValue.length > 1800 ? 'font-semibold text-amber-600' : ''
-            }
+            className={cn(
+              'ml-auto tabular-nums',
+              inputValue.length > MAX_CHARS - 200 &&
+                'font-semibold text-amber-700',
+            )}
           >
-            {inputValue.length} / 2000
+            {inputValue.length} / {MAX_CHARS}
           </span>
         </div>
       </form>

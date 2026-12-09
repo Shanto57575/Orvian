@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { LogIn, ShieldCheck, X } from 'lucide-react'
+import { LogIn, ShieldCheck } from 'lucide-react'
 import { queryClient } from './lib/queryClient'
 import { AuthProvider } from './context/AuthContext'
 import { useAuth } from './context/useAuth'
-import { LoginForm } from './components/auth/LoginForm'
-import { RegisterForm } from './components/auth/RegisterForm'
-import { VerifyOtpModal } from './components/auth/VerifyOtpModal'
+import { LOGIN_TITLE_ID, LoginForm } from './components/auth/LoginForm'
+import { REGISTER_TITLE_ID, RegisterForm } from './components/auth/RegisterForm'
+import { OTP_TITLE_ID, VerifyOtpModal } from './components/auth/VerifyOtpModal'
 import { ForgotPasswordModal } from './components/auth/ForgotPasswordModal'
 import { ResetPasswordModal } from './components/auth/ResetPasswordModal'
 import { VerifyEmailNotice } from './components/auth/VerifyEmailNotice'
@@ -15,6 +15,9 @@ import { TryDemoButton } from './components/auth/TryDemoButton'
 import { ServerStatusBanner } from './components/ServerStatusBanner'
 import { ChatCard } from './components/chat/ChatCard'
 import { OrvianLogo } from './components/brand/OrvianLogo'
+import { Button } from './components/ui/Button'
+import { Modal } from './components/ui/Modal'
+import { Spinner } from './components/ui/Spinner'
 
 const REPO_URL = 'https://github.com/Shanto57575/Orvian'
 
@@ -39,26 +42,26 @@ const PIPELINE_STEPS: { title: string; body: string }[] = [
 
 function HowItWorks() {
   return (
-    <aside className="rounded-2xl border border-slate-200 bg-white p-5">
-      <h2 className="text-sm font-semibold text-slate-900">How it answers</h2>
-      <ol className="mt-3 space-y-3">
+    <aside className="rounded-2xl bg-ink p-5 text-sand sm:p-6 lg:sticky lg:top-24">
+      <h2 className="text-[15px] font-bold text-white">How it answers</h2>
+      <ol className="mt-4 space-y-4">
         {PIPELINE_STEPS.map((step, index) => (
           <li key={step.title} className="flex gap-3">
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[10px] font-semibold text-white">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-500 text-xs font-bold text-ink">
               {index + 1}
             </span>
-            <div>
-              <p className="text-xs font-semibold text-slate-800">
+            <div className="min-w-0">
+              <p className="text-[13px] font-semibold text-white">
                 {step.title}
               </p>
-              <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+              <p className="mt-0.5 text-[13px] leading-relaxed text-sand/75">
                 {step.body}
               </p>
             </div>
           </li>
         ))}
       </ol>
-      <p className="mt-4 border-t border-slate-100 pt-3 text-[11px] leading-relaxed text-slate-500">
+      <p className="mt-5 border-t border-white/10 pt-4 text-xs leading-relaxed text-sand/70">
         Each answer shows the provider that served it, latency, and what it
         would cost at paid-plan prices.
       </p>
@@ -67,7 +70,7 @@ function HowItWorks() {
 }
 
 function MainContent() {
-  const { user, isAuthenticated } = useAuth()
+  const { user, isAuthenticated, isLoading, isAuthBusy } = useAuth()
   const [authView, setAuthView] = useState<'login' | 'register' | 'otp' | null>(
     null,
   )
@@ -97,125 +100,141 @@ function MainContent() {
     }
   }, [])
 
-  return (
-    <div className="flex min-h-screen flex-col bg-slate-50 font-sans text-slate-900">
-      {/* Email Verification Banner */}
-      <VerifyEmailNotice
-        onOpenOtp={() => {
-          if (user?.email) {
-            setOtpEmail(user.email)
-            setAuthView('otp')
-          }
-        }}
-      />
+  const openOtp = () => {
+    if (user?.email) {
+      setOtpEmail(user.email)
+      setAuthView('otp')
+    }
+  }
 
+  const authTitleId =
+    authView === 'register'
+      ? REGISTER_TITLE_ID
+      : authView === 'otp'
+        ? OTP_TITLE_ID
+        : LOGIN_TITLE_ID
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-canvas text-ink">
+      <a
+        href="#main"
+        className="cursor-pointer sr-only z-50 rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-white focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+      >
+        Skip to content
+      </a>
+
+      <VerifyEmailNotice onOpenOtp={openOtp} />
       <ServerStatusBanner />
 
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-5">
-          <div className="flex items-center gap-2.5">
+      <header className="sticky top-0 z-30 border-b border-line bg-canvas/90 backdrop-blur-md supports-[backdrop-filter]:bg-canvas/75">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-4">
             <OrvianLogo />
-            <span className="hidden items-center gap-1 text-xs text-slate-500 sm:inline-flex">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              Synthetic Business Data Only
+            <span className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted md:inline-flex">
+              <ShieldCheck
+                className="h-3.5 w-3.5 text-emerald-600"
+                aria-hidden
+              />
+              Synthetic data only
             </span>
           </div>
 
           <div className="flex items-center gap-2">
-            {isAuthenticated ? (
+            {isLoading ? (
+              <span role="status" className="flex h-9 items-center px-2">
+                <Spinner className="text-ink-faint" />
+                <span className="sr-only">Checking your session</span>
+              </span>
+            ) : isAuthenticated ? (
               <UserMenu />
             ) : (
               <>
                 <TryDemoButton />
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setAuthView('login')}
-                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                  disabled={isAuthBusy}
+                  icon={<LogIn className="h-3.5 w-3.5" aria-hidden />}
                 >
-                  <LogIn className="h-3.5 w-3.5" />
-                  <span>Sign In</span>
-                </button>
+                  Sign in
+                </Button>
               </>
             )}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-5 py-8">
+      <main
+        id="main"
+        className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 pt-8 pb-12 sm:gap-8 sm:px-6 sm:pt-12"
+      >
         <div className="max-w-3xl">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            Synthetic Business Data Assistant
+          <h1 className="text-[28px] leading-[1.15] font-extrabold tracking-tight text-balance text-ink sm:text-4xl lg:text-[42px]">
+            Business answers you can check
           </h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+          <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-pretty text-ink-muted sm:text-base">
             Ask about invoices, customers and company policy. Orvian answers
             from read-only database tools and policy documents, cites its
             sources, and says when it does not know.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <section aria-label="AI Operations Analyst">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <section aria-label="Ask Orvian" className="min-w-0">
             <ChatCard
+              key={user?.id ?? 'signed-out'}
               onOpenAuth={() => setAuthView('login')}
-              onOpenOtp={() => {
-                if (user?.email) {
-                  setOtpEmail(user.email)
-                  setAuthView('otp')
-                }
-              }}
+              onOpenOtp={openOtp}
             />
           </section>
           <HowItWorks />
         </div>
       </main>
 
-      {/* Auth Modal Overlay */}
-      {authView && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setAuthView(null)}
-              className="cursor-pointer absolute -top-3 -right-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white text-slate-500 shadow-md transition hover:bg-slate-100 hover:text-slate-800"
-              aria-label="Close dialog"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            {authView === 'login' ? (
-              <LoginForm
-                initialError={authError}
-                onSwitchToRegister={() => {
-                  setAuthError(null)
-                  setAuthView('register')
-                }}
-                onSwitchToForgotPassword={() => {
-                  setAuthError(null)
-                  setAuthView(null)
-                  setIsForgotOpen(true)
-                }}
-                onSuccess={() => {
-                  setAuthError(null)
-                  setAuthView(null)
-                }}
-              />
-            ) : authView === 'register' ? (
-              <RegisterForm
-                onSwitchToLogin={() => setAuthView('login')}
-                onRegistered={(email) => {
-                  setOtpEmail(email)
-                  setAuthView('otp')
-                }}
-              />
-            ) : (
-              <VerifyOtpModal
-                email={otpEmail}
-                onSuccess={() => setAuthView(null)}
-                onSwitchToLogin={() => setAuthView('login')}
-              />
-            )}
-          </div>
-        </div>
-      )}
+      <Modal
+        open={authView !== null}
+        onClose={() => {
+          setAuthError(null)
+          setAuthView(null)
+        }}
+        labelledBy={authTitleId}
+        canClose={!isAuthBusy}
+        contentKey={authView ?? undefined}
+      >
+        {authView === 'login' ? (
+          <LoginForm
+            initialError={authError}
+            onSwitchToRegister={() => {
+              setAuthError(null)
+              setAuthView('register')
+            }}
+            onSwitchToForgotPassword={() => {
+              setAuthError(null)
+              setAuthView(null)
+              setIsForgotOpen(true)
+            }}
+            onSuccess={() => {
+              setAuthError(null)
+              setAuthView(null)
+            }}
+          />
+        ) : authView === 'register' ? (
+          <RegisterForm
+            onSwitchToLogin={() => setAuthView('login')}
+            onRegistered={(email) => {
+              setOtpEmail(email)
+              setAuthView('otp')
+            }}
+          />
+        ) : authView === 'otp' ? (
+          <VerifyOtpModal
+            email={otpEmail}
+            onSuccess={() => setAuthView(null)}
+            onSwitchToLogin={() => setAuthView('login')}
+          />
+        ) : null}
+      </Modal>
 
       {/* Forgot Password Modal */}
       <ForgotPasswordModal
@@ -253,16 +272,18 @@ function MainContent() {
         />
       )}
 
-      <footer className="border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-500">
-        Orvian &middot; all data is synthetic &middot;{' '}
-        <a
-          href={REPO_URL}
-          className="cursor-pointer font-medium text-slate-700 underline-offset-2 hover:underline"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Source on GitHub
-        </a>
+      <footer className="border-t border-line">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 py-6 text-[13px] text-ink-muted sm:flex-row sm:px-6">
+          <p>Orvian. Every record in this demo is synthetic.</p>
+          <a
+            href={REPO_URL}
+            className="cursor-pointer font-semibold text-ink-soft underline-offset-4 hover:text-brand-700 hover:underline"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Source on GitHub
+          </a>
+        </div>
       </footer>
     </div>
   )

@@ -42,6 +42,7 @@ function renderWithAuth(
           isVerified: authValues.isVerified,
           isDemo: authValues.user?.role === 'demo',
           isLoading: false,
+          isAuthBusy: false,
           login: vi.fn(),
           demoLogin: vi.fn(),
           logout: vi.fn(),
@@ -70,7 +71,7 @@ describe('ChatCard AI Operations Analyst', () => {
     })
 
     expect(screen.getByText('Ask Orvian')).toBeInTheDocument()
-    expect(screen.getByText('Ask Business Questions')).toBeInTheDocument()
+    expect(screen.getByText('Ask business questions')).toBeInTheDocument()
     expect(
       screen.getByText(
         /What was invoiced revenue and collected cash in September 2026\?/i,
@@ -100,7 +101,7 @@ describe('ChatCard AI Operations Analyst', () => {
       isVerified: false,
     })
 
-    expect(screen.getByText('Email Verification Required')).toBeInTheDocument()
+    expect(screen.getByText('Email verification required')).toBeInTheDocument()
     const verifyBtn = screen.getByRole('button', { name: /^verify email$/i })
     fireEvent.click(verifyBtn)
     expect(onOpenOtp).toHaveBeenCalledTimes(1)
@@ -331,6 +332,86 @@ describe('ChatCard AI Operations Analyst', () => {
     fireEvent.click(clearBtn)
 
     expect(screen.queryByText('Trend is positive.')).not.toBeInTheDocument()
-    expect(screen.getByText('Ask Business Questions')).toBeInTheDocument()
+    expect(screen.getByText('Ask business questions')).toBeInTheDocument()
+  })
+
+  it('locks conflicting actions while answering and Stop cancels the request', async () => {
+    let seenSignal: AbortSignal | undefined
+    vi.spyOn(chatApi, 'sendMessage').mockImplementation(
+      (_req, signal) =>
+        new Promise((_resolve, reject) => {
+          seenSignal = signal
+          signal?.addEventListener('abort', () =>
+            reject(new ChatApiError('You stopped this question.', 'cancelled')),
+          )
+        }),
+    )
+
+    renderWithAuth(<ChatCard onOpenAuth={vi.fn()} onOpenOtp={vi.fn()} />, {
+      user: mockVerifiedUser,
+      isAuthenticated: true,
+      isVerified: true,
+    })
+
+    const textarea = screen.getByPlaceholderText(/Ask about customer balances/i)
+    fireEvent.change(textarea, { target: { value: 'Slow question' } })
+    fireEvent.click(screen.getByRole('button', { name: /send message/i }))
+
+    // While the answer is pending: input, Clear chat and Send are unavailable; Stop is shown.
+    const stopBtn = await screen.findByRole('button', {
+      name: /stop answering/i,
+    })
+    expect(textarea).toBeDisabled()
+    expect(screen.getByRole('button', { name: /clear chat/i })).toBeDisabled()
+    expect(
+      screen.queryByRole('button', { name: /send message/i }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(stopBtn)
+
+    await waitFor(() => {
+      expect(screen.getByText('You stopped this question.')).toBeInTheDocument()
+    })
+    expect(seenSignal?.aborted).toBe(true)
+    expect(screen.getByText('Stopped')).toBeInTheDocument()
+    expect(screen.queryByText(/^Error$/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /clear chat/i })).toBeEnabled()
+    expect(textarea).toBeEnabled()
+  })
+
+  it('shows one error in the thread, not a second banner', async () => {
+    vi.spyOn(chatApi, 'sendMessage').mockRejectedValueOnce(
+      new ChatApiError('Rate limit exceeded.', 'rate_limited', 'corr-1'),
+    )
+    renderWithAuth(<ChatCard onOpenAuth={vi.fn()} onOpenOtp={vi.fn()} />, {
+      user: mockVerifiedUser,
+      isAuthenticated: true,
+      isVerified: true,
+    })
+    fireEvent.change(
+      screen.getByPlaceholderText(/Ask about customer balances/i),
+      { target: { value: 'hi' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: /send message/i }))
+    await waitFor(() => {
+      expect(screen.getAllByText('Rate limit exceeded.')).toHaveLength(1)
+    })
+  })
+
+  it('sends signed-out visitors to sign in from a suggested question', () => {
+    const onOpenAuth = vi.fn()
+    const send = vi.spyOn(chatApi, 'sendMessage')
+    renderWithAuth(<ChatCard onOpenAuth={onOpenAuth} onOpenOtp={vi.fn()} />, {
+      user: null,
+      isAuthenticated: false,
+      isVerified: false,
+    })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /which invoices are currently overdue/i,
+      }),
+    )
+    expect(onOpenAuth).toHaveBeenCalledTimes(1)
+    expect(send).not.toHaveBeenCalled()
   })
 })

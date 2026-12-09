@@ -7,6 +7,8 @@ export interface AuthContextType {
   isAuthenticated: boolean
   isVerified: boolean
   isDemo: boolean
+  /** A sign-in, sign-up, verification or sign-out request is in flight. */
+  isAuthBusy: boolean
   login: (credentials: { email: string; password: string }) => Promise<void>
   register: (payload: {
     email: string

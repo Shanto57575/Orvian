@@ -33,7 +33,7 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
     }
 
     if (!trace.result) {
-      return <span className="text-[11px] text-slate-500">Query executed</span>
+      return <span className="text-[11px] text-ink-muted">Query executed</span>
     }
 
     if (trace.name === 'get_revenue_summary') {
@@ -44,7 +44,7 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
         { currency?: string; invoiced?: string; collected?: string } | undefined
       if (first) {
         return (
-          <span className="text-[11px] font-medium text-slate-700">
+          <span className="text-[11px] font-medium text-ink-soft">
             {first.currency || 'USD'} &middot; Invoiced: ${first.invoiced}{' '}
             &middot; Collected: ${first.collected}
           </span>
@@ -57,7 +57,7 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
       const returned = Number(trace.result.returned ?? 0)
       const overdue = trace.result.overdue_only ? 'overdue' : 'unpaid'
       return (
-        <span className="text-[11px] font-medium text-slate-700">
+        <span className="text-[11px] font-medium text-ink-soft">
           Found {totalMatching} {overdue} ({returned} shown)
         </span>
       )
@@ -68,7 +68,7 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
         typeof trace.result.name === 'string' ? trace.result.name : 'Customer'
       const found = Boolean(trace.result.found)
       return (
-        <span className="text-[11px] font-medium text-slate-700">
+        <span className="text-[11px] font-medium text-ink-soft">
           {found ? `${name} matched` : 'Customer not found'}
         </span>
       )
@@ -79,7 +79,7 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
         ? trace.result.matches
         : []
       return (
-        <span className="text-[11px] font-medium text-slate-700">
+        <span className="text-[11px] font-medium text-ink-soft">
           {matches.length} customer{matches.length === 1 ? '' : 's'} found
         </span>
       )
@@ -90,7 +90,7 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
         ? trace.result.points
         : []
       return (
-        <span className="text-[11px] font-medium text-slate-700">
+        <span className="text-[11px] font-medium text-ink-soft">
           {points.length} monthly data points
         </span>
       )
@@ -100,7 +100,7 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
       const returned = Number(trace.result.returned ?? 0)
       const hasEvidence = Boolean(trace.result.has_evidence)
       return (
-        <span className="text-[11px] font-medium text-slate-700">
+        <span className="text-[11px] font-medium text-ink-soft">
           {hasEvidence
             ? `Retrieved ${returned} policy excerpt${returned === 1 ? '' : 's'}`
             : 'No matching policy excerpts'}
@@ -108,22 +108,22 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
       )
     }
 
-    return <span className="text-[11px] text-slate-500">Data retrieved</span>
+    return <span className="text-[11px] text-ink-muted">Data retrieved</span>
   }
 
   return (
-    <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 text-xs overflow-hidden transition-all">
+    <div className="rounded-lg border border-line bg-canvas text-xs overflow-hidden transition-all">
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="cursor-pointer w-full px-3 py-2 flex items-center justify-between text-left hover:bg-slate-100/70 transition-colors gap-2"
+        className="cursor-pointer w-full px-3 py-2 flex items-center justify-between text-left hover:bg-sand/70 transition-colors gap-2"
         aria-expanded={isOpen}
       >
         <div className="flex items-center gap-2 min-w-0">
           <div
             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
               trace.ok
-                ? 'bg-emerald-100 text-emerald-700'
+                ? 'bg-emerald-100 text-emerald-800'
                 : 'bg-amber-100 text-amber-700'
             }`}
           >
@@ -133,17 +133,14 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
               <AlertTriangle className="h-3.5 w-3.5" />
             )}
           </div>
-          <span className="font-semibold text-slate-800 truncate">
+          <span className="font-semibold text-ink truncate">
             {friendlyName}
           </span>
-          <span className="text-slate-400 hidden sm:inline">&middot;</span>
+          <span className="text-ink-faint hidden sm:inline">&middot;</span>
           <div className="truncate hidden sm:block">{renderSummary()}</div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0 text-slate-400">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 hidden md:inline">
-            Tool Call
-          </span>
+        <div className="flex items-center gap-1.5 shrink-0 text-ink-faint">
           {isOpen ? (
             <ChevronDown className="h-3.5 w-3.5" />
           ) : (
@@ -153,11 +150,11 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
       </button>
 
       {isOpen && (
-        <div className="px-3 py-2.5 border-t border-slate-200 bg-white space-y-2">
+        <div className="px-3 py-2.5 border-t border-line bg-white space-y-2">
           {/* Arguments */}
           {trace.arguments && Object.keys(trace.arguments).length > 0 && (
             <div>
-              <div className="flex items-center gap-1 text-[11px] font-medium text-slate-500 mb-1">
+              <div className="flex items-center gap-1 text-[11px] font-medium text-ink-muted mb-1">
                 <Database className="h-3 w-3" />
                 <span>Validated Parameters:</span>
               </div>
@@ -165,9 +162,9 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
                 {Object.entries(trace.arguments).map(([key, val]) => (
                   <span
                     key={key}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-[11px] font-mono text-slate-700"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sand text-[11px] font-mono text-ink-soft"
                   >
-                    <span className="text-slate-400">{key}:</span>
+                    <span className="text-ink-faint">{key}:</span>
                     <span>
                       {typeof val === 'object'
                         ? JSON.stringify(val)
@@ -182,11 +179,11 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
           {/* Results Summary & Verification */}
           {trace.result && (
             <div>
-              <div className="flex items-center gap-1 text-[11px] font-medium text-slate-500 mb-1">
+              <div className="flex items-center gap-1 text-[11px] font-medium text-ink-muted mb-1">
                 <Code2 className="h-3 w-3" />
                 <span>Query Results:</span>
               </div>
-              <pre className="p-2 rounded bg-slate-900 text-slate-100 font-mono text-[10px] overflow-x-auto max-h-40 leading-relaxed">
+              <pre className="p-2 rounded bg-ink text-sand font-mono text-[11px] overflow-x-auto max-h-40 leading-relaxed">
                 {JSON.stringify(trace.result, null, 2)}
               </pre>
             </div>

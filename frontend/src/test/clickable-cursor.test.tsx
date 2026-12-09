@@ -40,7 +40,8 @@ describe('clickable elements', () => {
         }
       }
     }
-    expect(checked).toBeGreaterThan(30)
+    // Most buttons render through components/ui/Button, whose own <button> is checked here.
+    expect(checked).toBeGreaterThan(10)
     expect(missing).toEqual([])
   })
 

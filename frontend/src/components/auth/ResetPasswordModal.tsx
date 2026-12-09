@@ -1,19 +1,18 @@
 import { useState, type FormEvent } from 'react'
-import {
-  AlertCircle,
-  CheckCircle2,
-  KeyRound,
-  Loader2,
-  Lock,
-  X,
-} from 'lucide-react'
+import { KeyRound, LogIn } from 'lucide-react'
 import { authApi } from '../../api/auth'
+import { Alert } from '../ui/Alert'
+import { Button } from '../ui/Button'
+import { PasswordField } from '../ui/Field'
+import { Modal, ModalHeader } from '../ui/Modal'
 
 interface ResetPasswordModalProps {
   token: string
   onClose: () => void
   onSuccess: () => void
 }
+
+const TITLE_ID = 'reset-title'
 
 export function ResetPasswordModal({
   token,
@@ -28,13 +27,13 @@ export function ResetPasswordModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
+    if (isSubmitting) return
     setError(null)
 
     if (newPassword.length < 8) {
       setError('Password must be at least 8 characters long.')
       return
     }
-
     if (newPassword !== confirmPassword) {
       setError('Passwords do not match.')
       return
@@ -42,10 +41,7 @@ export function ResetPasswordModal({
 
     setIsSubmitting(true)
     try {
-      await authApi.resetPassword({
-        token,
-        new_password: newPassword,
-      })
+      await authApi.resetPassword({ token, new_password: newPassword })
       setIsDone(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to reset password.')
@@ -54,128 +50,86 @@ export function ResetPasswordModal({
     }
   }
 
+  // Once sent, the reset cannot be undone by closing, so closing waits for the result.
+  const handleClose = () => {
+    if (!isSubmitting) onClose()
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-      <div className="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
-        <button
-          type="button"
-          onClick={onClose}
-          className="cursor-pointer absolute right-4 top-4 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-          aria-label="Close"
-        >
-          <X className="h-5 w-5" />
-        </button>
+    <Modal
+      open
+      onClose={isDone ? onSuccess : handleClose}
+      labelledBy={TITLE_ID}
+      canClose={!isSubmitting}
+    >
+      <ModalHeader
+        id={TITLE_ID}
+        icon={<KeyRound />}
+        title={isDone ? 'Password updated' : 'Set a new password'}
+        description={
+          isDone
+            ? undefined
+            : 'Choose a password you have not used here before.'
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-            <KeyRound className="h-5 w-5" />
-          </div>
-          <div>
-            <h3 className="text-lg font-bold text-slate-900">
-              Set new password
-            </h3>
-            <p className="text-xs text-slate-500">
-              Enter your new credentials below
-            </p>
-          </div>
+      {isDone ? (
+        <div className="space-y-5">
+          <Alert tone="success">
+            Your password was reset and every existing session was signed out.
+            Sign in with your new password.
+          </Alert>
+          <Button
+            fullWidth
+            onClick={onSuccess}
+            icon={<LogIn className="h-4 w-4" aria-hidden />}
+          >
+            Sign in now
+          </Button>
         </div>
-
-        {isDone ? (
-          <div className="mt-5 space-y-4">
-            <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <span>
-                Your password has been reset successfully and existing sessions
-                have been revoked. Please sign in with your new credentials.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onSuccess}
-              className="cursor-pointer w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-            >
-              Sign In Now
-            </button>
-          </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-            {error && (
-              <div className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <div>
-              <label
-                htmlFor="new-password"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
-              >
-                New Password
-              </label>
-              <div className="relative mt-1">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="new-password"
-                  type="password"
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="At least 8 characters"
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="confirm-new-password"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
-              >
-                Confirm New Password
-              </label>
-              <div className="relative mt-1">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="confirm-new-password"
-                  type="password"
-                  required
-                  minLength={8}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repeat new password"
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100"
-              >
+      ) : (
+        <form onSubmit={handleSubmit}>
+          <fieldset
+            disabled={isSubmitting}
+            className="m-0 min-w-0 space-y-4 border-0 p-0"
+          >
+            {error && <Alert tone="error">{error}</Alert>}
+            <PasswordField
+              id="new-password"
+              label="New password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Create a password"
+              hint="At least 8 characters."
+            />
+            <PasswordField
+              id="confirm-new-password"
+              label="Confirm new password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Repeat your new password"
+            />
+            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+              <Button variant="ghost" onClick={handleClose}>
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
-                disabled={isSubmitting}
-                className="cursor-pointer flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"
+                loading={isSubmitting}
+                loadingText="Updating…"
               >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Updating...</span>
-                  </>
-                ) : (
-                  <span>Update Password</span>
-                )}
-              </button>
+                Update password
+              </Button>
             </div>
-          </form>
-        )}
-      </div>
-    </div>
+          </fieldset>
+        </form>
+      )}
+    </Modal>
   )
 }

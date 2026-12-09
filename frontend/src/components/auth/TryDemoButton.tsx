@@ -1,24 +1,32 @@
 import { useState } from 'react'
-import { Loader2, PlayCircle } from 'lucide-react'
+import { PlayCircle } from 'lucide-react'
+import { ApiError } from '../../api/auth'
 import { useAuth } from '../../context/useAuth'
 import { useServerStatus } from '../../hooks/useServerStatus'
+import { cn } from '../../lib/utils'
+import { Button } from '../ui/Button'
 
 interface TryDemoButtonProps {
   size?: 'sm' | 'lg'
   onSignedIn?: () => void
+  className?: string
 }
 
 /** One click: signs in to the shared, read-only demo account with seeded synthetic data. */
-export function TryDemoButton({ size = 'sm', onSignedIn }: TryDemoButtonProps) {
-  const { demoLogin } = useAuth()
+export function TryDemoButton({
+  size = 'sm',
+  onSignedIn,
+  className,
+}: TryDemoButtonProps) {
+  const { demoLogin, isAuthBusy } = useAuth()
   const { state } = useServerStatus()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const waking = state === 'checking' || state === 'waking'
-  const disabled = pending || waking || state === 'offline'
 
   const handleClick = async () => {
+    if (pending || isAuthBusy) return
     setError(null)
     setPending(true)
     try {
@@ -26,35 +34,31 @@ export function TryDemoButton({ size = 'sm', onSignedIn }: TryDemoButtonProps) {
       onSignedIn?.()
     } catch (err: unknown) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'The demo is not available right now.',
+        err instanceof ApiError && err.status === 404
+          ? 'The demo is not enabled on this server.'
+          : err instanceof Error
+            ? err.message
+            : 'The demo is not available right now.',
       )
     } finally {
       setPending(false)
     }
   }
 
-  const sizeClasses =
-    size === 'lg' ? 'px-5 py-2.5 text-sm' : 'px-3.5 py-2 text-xs'
-
   return (
-    <div className="flex flex-col items-start gap-1">
-      <button
-        type="button"
+    <div className={cn('flex flex-col items-start gap-1', className)}>
+      <Button
+        size={size === 'lg' ? 'lg' : 'sm'}
         onClick={handleClick}
-        disabled={disabled}
-        className={`cursor-pointer inline-flex items-center gap-2 rounded-lg bg-slate-900 font-semibold text-white shadow-xs transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60 ${sizeClasses}`}
+        disabled={isAuthBusy || state === 'offline'}
+        loading={pending || waking}
+        loadingText={waking ? 'Waking server…' : 'Opening demo…'}
+        icon={<PlayCircle className="h-4 w-4" aria-hidden />}
       >
-        {pending || waking ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
-        ) : (
-          <PlayCircle className="h-4 w-4" />
-        )}
-        <span>{waking ? 'Waking server…' : 'Try the demo'}</span>
-      </button>
+        Try the demo
+      </Button>
       {error && (
-        <p role="alert" className="text-[11px] text-rose-700">
+        <p role="alert" className="max-w-56 text-xs text-rose-700">
           {error}
         </p>
       )}

@@ -8,16 +8,15 @@ import {
   type KeyboardEvent,
   type ChangeEvent,
 } from 'react'
-import {
-  AlertCircle,
-  ArrowLeft,
-  CheckCircle2,
-  KeyRound,
-  Loader2,
-  RotateCcw,
-} from 'lucide-react'
+import { ArrowLeft, KeyRound, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
 import { authApi } from '../../api/auth'
+import { cn } from '../../lib/utils'
+import { Alert } from '../ui/Alert'
+import { Button } from '../ui/Button'
+import { ModalHeader } from '../ui/Modal'
+
+export const OTP_TITLE_ID = 'otp-title'
 
 interface VerifyOtpModalProps {
   email: string
@@ -180,42 +179,39 @@ export function VerifyOtpModal({
   }
 
   const isComplete = digits.every((d) => d.length === 1)
+  const busy = isSubmitting || isResending
 
   return (
-    <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-xl shadow-slate-900/5">
-      <div className="mb-6 text-center">
-        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-          <KeyRound className="h-6 w-6" />
-        </div>
-        <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-          Enter Verification Code
-        </h2>
-        <p className="mt-1.5 text-xs text-slate-600">
-          We sent a 6-digit code to{' '}
-          <strong className="text-slate-800">{email}</strong>
-        </p>
-      </div>
+    <div>
+      <ModalHeader
+        id={OTP_TITLE_ID}
+        icon={<KeyRound />}
+        title="Check your email"
+        description={
+          <>
+            Enter the 6-digit code we sent to{' '}
+            <strong className="font-semibold break-all text-ink">
+              {email}
+            </strong>
+          </>
+        }
+      />
 
       {error && (
-        <div className="mb-5 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
+        <Alert tone="error" className="mb-5">
+          {error}
+        </Alert>
       )}
-
       {infoMessage && (
-        <div className="mb-5 flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{infoMessage}</span>
-        </div>
+        <Alert tone="success" className="mb-5">
+          {infoMessage}
+        </Alert>
       )}
 
       <form onSubmit={handleManualSubmit} className="space-y-6">
-        <div>
-          <label className="block text-center text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
-            6-Digit Verification Code
-          </label>
-          <div className="flex items-center justify-center gap-2 sm:gap-2.5">
+        <fieldset className="m-0 min-w-0 border-0 p-0">
+          <legend className="sr-only">6-digit verification code</legend>
+          <div className="flex items-center justify-between gap-1.5 sm:justify-center sm:gap-2.5">
             {digits.map((digit, index) => (
               <input
                 key={index}
@@ -229,65 +225,61 @@ export function VerifyOtpModal({
                 maxLength={1}
                 value={digit}
                 disabled={isSubmitting}
+                aria-label={`Digit ${index + 1} of 6`}
                 onChange={(e) => handleBoxChange(index, e)}
                 onKeyDown={(e) => handleKeyDown(index, e)}
                 onPaste={handlePaste}
-                className={`h-13 w-11 sm:h-14 sm:w-12 rounded-xl text-center font-mono text-2xl font-bold transition-all border-2 ${
+                onFocus={(e) => e.target.select()}
+                className={cn(
+                  'h-13 w-full max-w-12 min-w-0 rounded-xl border-2 text-center text-2xl font-bold tabular-nums text-ink transition-colors sm:h-14',
+                  'focus:border-brand-500 focus:bg-surface focus:ring-4 focus:ring-brand-500/15 focus:outline-none disabled:opacity-50',
                   digit
-                    ? 'border-blue-600 bg-blue-50/30 text-blue-950 ring-2 ring-blue-500/10'
-                    : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-300'
-                } focus:border-blue-600 focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-blue-500/20 disabled:opacity-50`}
+                    ? 'border-brand-500 bg-brand-50'
+                    : 'border-line-strong bg-canvas hover:border-ink-faint/60',
+                )}
               />
             ))}
           </div>
-        </div>
+        </fieldset>
 
-        <button
+        <Button
           type="submit"
-          disabled={isSubmitting || !isComplete}
-          className="cursor-pointer flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          fullWidth
+          disabled={!isComplete || isResending}
+          loading={isSubmitting}
+          loadingText="Verifying…"
+          icon={<ShieldCheck className="h-4 w-4" aria-hidden />}
         >
-          {isSubmitting ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Verifying Code...</span>
-            </>
-          ) : (
-            <span>Verify & Sign In</span>
-          )}
-        </button>
+          Verify and sign in
+        </Button>
       </form>
 
-      <div className="mt-6 flex flex-col items-center gap-3 border-t border-slate-100 pt-5 text-xs text-slate-600">
-        <div className="flex items-center gap-1.5">
-          <span>Didn&apos;t receive the code?</span>
-          <button
-            type="button"
+      <div className="mt-6 flex flex-col items-center gap-3 border-t border-line pt-5 text-sm text-ink-muted">
+        <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+          <span>Didn&apos;t get it?</span>
+          <Button
+            variant="link"
             onClick={handleResend}
-            disabled={resendCountdown > 0 || isResending}
-            className="cursor-pointer inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-700 disabled:text-slate-400 disabled:cursor-not-allowed"
+            disabled={resendCountdown > 0 || isSubmitting}
+            loading={isResending}
+            loadingText="Sending…"
+            icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden />}
+            className="disabled:no-underline"
           >
-            {isResending ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <RotateCcw className="h-3 w-3" />
-            )}
-            <span>
-              {resendCountdown > 0
-                ? `Resend in ${resendCountdown}s`
-                : 'Resend code'}
-            </span>
-          </button>
-        </div>
-
-        <button
-          type="button"
+            {resendCountdown > 0
+              ? `Resend code in ${resendCountdown}s`
+              : 'Resend code'}
+          </Button>
+        </p>
+        <Button
+          variant="ghost"
+          size="sm"
           onClick={onSwitchToLogin}
-          className="cursor-pointer inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 transition mt-1"
+          disabled={busy}
+          icon={<ArrowLeft className="h-4 w-4" aria-hidden />}
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back to Sign In</span>
-        </button>
+          Back to sign in
+        </Button>
       </div>
     </div>
   )
