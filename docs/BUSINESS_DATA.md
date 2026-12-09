@@ -59,8 +59,9 @@ User -> /api/v1/chat (FastAPI)
    - Uses a fixed seed (default `42`). The anchor date is the snapshot's "today": the newest invoices are issued just
      before it. It defaults to `DEMO_AS_OF_DATE` when set, otherwise today's UTC date (`--anchor-date` overrides).
    - The same seed and anchor produce identical UUID5 identifiers and rows across runs.
-   - Mix (default seed): 40 customers, ~480 invoices over 18 months, mostly paid, ~58 open with about a fifth partly
-     paid, a few void; payer profiles range from prompt to delinquent so every aging bucket is populated.
+   - Mix (default seed): 40 hand-written fictional customers (US, CA, GB, AU; small business to enterprise), ~500
+     invoices over 18 months, mostly paid, ~40 open with about a quarter partly paid, a few void. Payer profiles
+     range from prompt to delinquent, so every aging bucket is populated. Emails use the reserved `example.com`.
    - **Keep the demo fresh:** set `DEMO_AS_OF_DATE` on the API to the anchor used for seeding. Demo accounts are then
      answered as of that date (aging, "this month"), so the snapshot never goes stale. Non-demo accounts always use
      the real date. Without it, re-seed occasionally; aging otherwise drifts as real days pass.
