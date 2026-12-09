@@ -145,3 +145,12 @@ def test_demo_as_of_date_blank_means_unset(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("DEMO_AS_OF_DATE", "not-a-date")
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_wildcard_cors_origin_is_rejected() -> None:
+    """With credentials allowed, '*' would let any website make authenticated requests."""
+    with pytest.raises(ValidationError, match="explicit origins"):
+        Settings(CORS_ORIGINS=["*"])
+    assert Settings(CORS_ORIGINS=["https://orvian.example"]).CORS_ORIGINS == [
+        "https://orvian.example"
+    ]

@@ -15,6 +15,8 @@ from app.main import app
 from scripts.seed_business_data import SeedError, ensure_demo_user, seed_demo_data
 
 DEMO_EMAIL = auth_settings.DEMO_USER_EMAIL
+# Our frontend sends this on every request; demo-login requires it (no cross-site forms).
+JS = {"X-Requested-With": "XMLHttpRequest"}
 
 
 @pytest.fixture
@@ -35,13 +37,13 @@ async def _seed_demo(db: AsyncSession) -> None:
 
 
 async def test_demo_login_is_off_by_default(async_client: AsyncClient) -> None:
-    res = await async_client.post("/api/v1/auth/demo-login")
+    res = await async_client.post("/api/v1/auth/demo-login", headers=JS)
     assert res.status_code == 404
 
 
 @pytest.mark.usefixtures("demo_enabled")
 async def test_demo_login_unavailable_until_seeded(async_client: AsyncClient) -> None:
-    res = await async_client.post("/api/v1/auth/demo-login")
+    res = await async_client.post("/api/v1/auth/demo-login", headers=JS)
     assert res.status_code == 503
 
 
@@ -50,7 +52,7 @@ async def test_demo_login_creates_short_session_for_demo_user(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     await _seed_demo(db_session)
-    res = await async_client.post("/api/v1/auth/demo-login")
+    res = await async_client.post("/api/v1/auth/demo-login", headers=JS)
     assert res.status_code == 200
     body = res.json()
     assert body["user"]["role"] == "demo"
@@ -68,7 +70,7 @@ async def test_demo_user_can_ask_questions_about_seeded_data(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     await _seed_demo(db_session)
-    await async_client.post("/api/v1/auth/demo-login")
+    await async_client.post("/api/v1/auth/demo-login", headers=JS)
 
     class OneShot:
         @property
@@ -108,7 +110,7 @@ async def test_demo_user_cannot_sign_out_other_visitors(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     await _seed_demo(db_session)
-    await async_client.post("/api/v1/auth/demo-login")
+    await async_client.post("/api/v1/auth/demo-login", headers=JS)
     res = await async_client.post("/api/v1/auth/logout-all", headers=_csrf(async_client))
     assert res.status_code == 403
 
@@ -119,8 +121,8 @@ async def test_demo_sessions_list_hides_other_visitors(
 ) -> None:
     await _seed_demo(db_session)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other:
-        assert (await other.post("/api/v1/auth/demo-login")).status_code == 200
-    await async_client.post("/api/v1/auth/demo-login")
+        assert (await other.post("/api/v1/auth/demo-login", headers=JS)).status_code == 200
+    await async_client.post("/api/v1/auth/demo-login", headers=JS)
 
     res = await async_client.get("/api/v1/auth/sessions")
     assert res.status_code == 200
@@ -144,7 +146,7 @@ async def test_demo_login_refuses_non_demo_account(
     demo.account_id = real.id
     await db_session.commit()
 
-    res = await async_client.post("/api/v1/auth/demo-login")
+    res = await async_client.post("/api/v1/auth/demo-login", headers=JS)
     assert res.status_code == 503
 
 
