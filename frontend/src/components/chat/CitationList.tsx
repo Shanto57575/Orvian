@@ -29,7 +29,7 @@ export function CitationList({ citations }: { citations: DocumentCitation[] }) {
                 onClick={() =>
                   setExpandedId(isExpanded ? null : cite.citation_id)
                 }
-                className="w-full px-3 py-2 flex items-center justify-between text-left hover:bg-blue-100/50 transition-colors gap-2"
+                className="cursor-pointer w-full px-3 py-2 flex items-center justify-between text-left hover:bg-blue-100/50 transition-colors gap-2"
                 aria-expanded={isExpanded}
               >
                 <div className="flex items-center gap-2 min-w-0">

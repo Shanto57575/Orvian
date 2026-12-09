@@ -35,7 +35,7 @@ export function ServerStatusBanner() {
         <button
           type="button"
           onClick={retry}
-          className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2 py-0.5 font-semibold text-rose-800 hover:bg-rose-100"
+          className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2 py-0.5 font-semibold text-rose-800 hover:bg-rose-100"
         >
           <RefreshCw className="h-3 w-3" />
           Retry

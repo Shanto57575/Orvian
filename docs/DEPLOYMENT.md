@@ -138,8 +138,15 @@ variable names.
 
 ## Operational notes
 
-- **Cold starts**: the free Render instance sleeps after inactivity. The UI polls `/api/v1/health`
-  and shows "Waking server…" with a retry button.
+- **Cold starts**: the free Render instance sleeps after 15 minutes without traffic and takes about
+  a minute to wake. The UI polls `/api/v1/health` and shows "Waking server…" with a retry button.
+- **Keeping it awake (free)**: create an HTTP monitor in UptimeRobot (free plan checks every 5
+  minutes) or cron-job.org for `https://orvian-ovbw.onrender.com/api/v1/health`, every 5-10
+  minutes. That endpoint does not touch the database, so Neon can still suspend between questions.
+  One always-on service uses about 744 of Render's 750 free hours per month; those hours are shared by
+  every free service in the workspace, and running out suspends them all until the next month, so
+  keep only this one free service awake. Render may still restart free instances at any time.
+- **Always on (paid)**: the Starter instance (about 7 USD per month) never sleeps.
 - **Rate limits** are in memory, per process, and keyed on the connecting address. Behind the
   Vercel rewrite that address is a proxy, so visitors share limits. Keep a single worker. Use
   Redis and trusted forwarded headers before scaling out.

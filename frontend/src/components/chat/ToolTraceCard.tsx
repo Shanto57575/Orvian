@@ -116,7 +116,7 @@ export function ToolTraceCard({ trace }: { trace: ToolCallTrace }) {
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full px-3 py-2 flex items-center justify-between text-left hover:bg-slate-100/70 transition-colors gap-2"
+        className="cursor-pointer w-full px-3 py-2 flex items-center justify-between text-left hover:bg-slate-100/70 transition-colors gap-2"
         aria-expanded={isOpen}
       >
         <div className="flex items-center gap-2 min-w-0">

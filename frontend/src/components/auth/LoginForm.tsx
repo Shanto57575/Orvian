@@ -95,7 +95,7 @@ export function LoginForm({
             <button
               type="button"
               onClick={onSwitchToForgotPassword}
-              className="text-xs font-medium text-blue-600 hover:text-blue-700"
+              className="cursor-pointer text-xs font-medium text-blue-600 hover:text-blue-700"
             >
               Forgot password?
             </button>
@@ -118,7 +118,7 @@ export function LoginForm({
         <button
           type="submit"
           disabled={isSubmitting}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+          className="cursor-pointer flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isSubmitting ? (
             <>
@@ -147,7 +147,7 @@ export function LoginForm({
         type="button"
         onClick={handleGoogleLogin}
         disabled={isGoogleLoading}
-        className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:cursor-not-allowed disabled:opacity-60"
+        className="cursor-pointer flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white py-2.5 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isGoogleLoading ? (
           <Loader2 className="h-4 w-4 animate-spin text-slate-500" />
@@ -179,7 +179,7 @@ export function LoginForm({
         <button
           type="button"
           onClick={onSwitchToRegister}
-          className="font-semibold text-blue-600 hover:text-blue-700"
+          className="cursor-pointer font-semibold text-blue-600 hover:text-blue-700"
         >
           Create account
         </button>
