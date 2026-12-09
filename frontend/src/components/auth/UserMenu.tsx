@@ -79,7 +79,7 @@ export function UserMenu() {
         aria-expanded={isOpen}
         aria-controls="user-menu-panel"
         aria-label={`Account menu for ${displayName}`}
-        className="cursor-pointer flex items-center gap-2 rounded-full border border-line-strong bg-surface p-1 transition-colors hover:border-ink-faint/60 hover:bg-sand/60 sm:pr-2.5"
+        className="cursor-pointer flex items-center gap-2 rounded-full border border-line-strong bg-surface p-1 transition-colors hover:border-brand-400 hover:bg-brand-50 sm:pr-2.5"
       >
         <span
           aria-hidden

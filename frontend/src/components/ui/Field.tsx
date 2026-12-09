@@ -3,7 +3,7 @@ import { Eye, EyeOff, Lock } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
 const INPUT =
-  'h-11 w-full rounded-xl border border-line-strong bg-surface text-[15px] text-ink transition-colors placeholder:text-ink-faint/80 hover:border-ink-faint/60 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15 disabled:cursor-not-allowed disabled:bg-sand/60 disabled:opacity-70 sm:text-sm'
+  'h-11 w-full rounded-xl border border-line-strong bg-surface text-[15px] text-ink transition-colors placeholder:text-ink-faint/80 hover:border-brand-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15 disabled:cursor-not-allowed disabled:bg-sand/60 disabled:opacity-70 sm:text-sm'
 
 interface FieldShellProps {
   id: string
