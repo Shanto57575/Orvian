@@ -1,5 +1,7 @@
-import { AlertCircle, Loader2, RefreshCw } from 'lucide-react'
+import { AlertCircle, RefreshCw } from 'lucide-react'
 import { useServerStatus } from '../hooks/useServerStatus'
+import { Button } from './ui/Button'
+import { Spinner } from './ui/Spinner'
 
 /** Explains Render cold starts instead of leaving the first visitor staring at errors. */
 export function ServerStatusBanner() {
@@ -11,13 +13,14 @@ export function ServerStatusBanner() {
     return (
       <div
         role="status"
-        className="border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-center text-xs text-amber-900"
+        className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-[13px] text-amber-950"
       >
-        <span className="inline-flex items-center gap-2">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        <span className="inline-flex items-start gap-2 text-left sm:items-center">
+          <Spinner className="mt-0.5 text-amber-600 sm:mt-0" />
           <span>
-            <strong>Waking server…</strong> The free-tier API sleeps when idle;
-            the first request can take up to a minute.
+            <strong className="font-semibold">Waking server…</strong> The
+            free-tier API sleeps when idle, so the first request can take up to
+            a minute.
           </span>
         </span>
       </div>
@@ -27,19 +30,22 @@ export function ServerStatusBanner() {
   return (
     <div
       role="alert"
-      className="border-b border-rose-200 bg-rose-50 px-6 py-2.5 text-center text-xs text-rose-900"
+      className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-[13px] text-rose-900"
     >
-      <span className="inline-flex flex-wrap items-center justify-center gap-2">
-        <AlertCircle className="h-3.5 w-3.5" />
-        <span>The server did not respond.</span>
-        <button
-          type="button"
+      <span className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
+        <span className="inline-flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 text-rose-600" aria-hidden />
+          The server did not respond.
+        </span>
+        <Button
+          variant="secondary"
+          size="sm"
           onClick={retry}
-          className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2 py-0.5 font-semibold text-rose-800 hover:bg-rose-100"
+          icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+          className="h-8 border-rose-300 bg-white text-rose-800 hover:border-rose-400 hover:bg-rose-100"
         >
-          <RefreshCw className="h-3 w-3" />
           Retry
-        </button>
+        </Button>
       </span>
     </div>
   )

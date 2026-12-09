@@ -1,13 +1,9 @@
 import { useEffect, useState } from 'react'
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ExternalLink,
-  Loader2,
-  Mail,
-} from 'lucide-react'
+import { AlertTriangle, CheckCircle2, KeyRound, Mail } from 'lucide-react'
 import { authApi } from '../../api/auth'
 import { useAuth } from '../../context/useAuth'
+import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Spinner'
 
 interface VerifyEmailNoticeProps {
   onOpenOtp?: () => void
@@ -83,7 +79,7 @@ export function VerifyEmailNotice({ onOpenOtp }: VerifyEmailNoticeProps = {}) {
   }, [refetchUser])
 
   const handleResend = async () => {
-    if (!user) return
+    if (!user || isResending) return
     setIsResending(true)
     setResendStatus(null)
     try {
@@ -100,46 +96,63 @@ export function VerifyEmailNotice({ onOpenOtp }: VerifyEmailNoticeProps = {}) {
     }
   }
 
+  const bar = 'border-b px-4 py-2.5 text-[13px]'
+
   if (isVerifyingToken) {
     return (
-      <div className="flex items-center justify-center gap-3 border-b border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-        <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-        <span>Verifying your email address...</span>
+      <div
+        role="status"
+        className={`${bar} flex items-center justify-center gap-2.5 border-line bg-sand text-ink-soft`}
+      >
+        <Spinner className="text-brand-600" />
+        <span>Verifying your email address…</span>
       </div>
     )
   }
 
   if (verificationSuccess) {
     return (
-      <div className="flex items-center justify-between border-b border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-        <div className="flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          <span className="font-medium">
-            Email verified successfully! All protected features are now
-            unlocked.
-          </span>
-        </div>
+      <div
+        role="status"
+        className={`${bar} flex items-center justify-center gap-2 border-emerald-200 bg-emerald-50 text-emerald-900`}
+      >
+        <CheckCircle2
+          className="h-4 w-4 shrink-0 text-emerald-600"
+          aria-hidden
+        />
+        <span className="font-medium">
+          Email verified. You can now ask questions about your data.
+        </span>
       </div>
     )
   }
 
   if (verificationError) {
     return (
-      <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
-          <span>{verificationError}</span>
+      <div
+        role="alert"
+        className={`${bar} border-rose-200 bg-rose-50 text-rose-900`}
+      >
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <span className="inline-flex items-start gap-2">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
+              aria-hidden
+            />
+            {verificationError}
+          </span>
+          {user && !user.is_verified && (
+            <Button
+              variant="link"
+              onClick={handleResend}
+              loading={isResending}
+              loadingText="Sending…"
+              className="text-rose-800 hover:text-rose-950"
+            >
+              Send a new link
+            </Button>
+          )}
         </div>
-        {user && !user.is_verified && (
-          <button
-            type="button"
-            onClick={handleResend}
-            disabled={isResending}
-            className="cursor-pointer font-semibold text-red-700 underline hover:text-red-900 disabled:cursor-not-allowed"
-          >
-            Resend Link
-          </button>
-        )}
       </div>
     )
   }
@@ -149,59 +162,50 @@ export function VerifyEmailNotice({ onOpenOtp }: VerifyEmailNoticeProps = {}) {
   }
 
   return (
-    <div className="border-b border-amber-200 bg-amber-50/90 px-4 py-3 text-sm text-amber-950 backdrop-blur-xs">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-          <span>
-            <strong className="font-semibold">Action required:</strong> Please
-            verify your email address (<strong>{user.email}</strong>) to access
-            all data assistant features.
+    <div className={`${bar} border-amber-200 bg-amber-50 text-amber-950`}>
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="flex min-w-0 items-start gap-2">
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
+            aria-hidden
+          />
+          <span className="min-w-0">
+            <strong className="font-semibold">Verify your email</strong> (
+            <span className="break-all">{user.email}</span>) to start asking
+            questions.
           </span>
-        </div>
-        <div className="flex items-center gap-3">
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
           {onOpenOtp && (
-            <button
-              type="button"
+            <Button
+              size="sm"
               onClick={onOpenOtp}
-              className="cursor-pointer inline-flex items-center gap-1.5 rounded-md bg-amber-700 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-800"
+              icon={<KeyRound className="h-3.5 w-3.5" aria-hidden />}
+              className="h-8"
             >
-              <span>Enter Code</span>
-            </button>
+              Enter code
+            </Button>
           )}
           {resendStatus ? (
-            <span className="text-xs font-medium text-emerald-800">
+            <span
+              role="status"
+              className="text-xs font-medium text-emerald-800"
+            >
               {resendStatus}
             </span>
           ) : (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={handleResend}
-              disabled={isResending}
-              className="cursor-pointer inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60 disabled:cursor-not-allowed"
+              loading={isResending}
+              loadingText="Sending…"
+              icon={<Mail className="h-3.5 w-3.5" aria-hidden />}
+              className="h-8 border-amber-300 bg-white text-amber-900 hover:border-amber-400 hover:bg-amber-100"
             >
-              {isResending ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>Sending...</span>
-                </>
-              ) : (
-                <>
-                  <Mail className="h-3 w-3" />
-                  <span>Resend Verification</span>
-                </>
-              )}
-            </button>
+              Resend email
+            </Button>
           )}
-          <a
-            href="https://github.com"
-            target="_blank"
-            rel="noreferrer"
-            className="cursor-pointer inline-flex items-center gap-1 text-xs font-medium text-amber-800 hover:text-amber-950"
-          >
-            <span>Need Help?</span>
-            <ExternalLink className="h-3 w-3" />
-          </a>
         </div>
       </div>
     </div>

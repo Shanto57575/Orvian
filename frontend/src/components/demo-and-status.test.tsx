@@ -5,6 +5,7 @@ import type { ReactElement } from 'react'
 import { AnswerMeta } from './chat/AnswerMeta'
 import { ServerStatusBanner } from './ServerStatusBanner'
 import { TryDemoButton } from './auth/TryDemoButton'
+import { ApiError } from '../api/auth'
 import { AuthContext, type AuthContextType } from '../context/auth-context'
 import { formatCost, formatLatency } from '../lib/format'
 
@@ -16,6 +17,7 @@ function withProviders(ui: ReactElement, auth: Partial<AuthContextType> = {}) {
     isAuthenticated: false,
     isVerified: false,
     isDemo: false,
+    isAuthBusy: false,
     login: vi.fn(),
     demoLogin: vi.fn(),
     register: vi.fn(),
@@ -114,5 +116,30 @@ describe('ServerStatusBanner', () => {
     const { container } = withProviders(<ServerStatusBanner />)
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('explains a 404 instead of showing "Not Found"', async () => {
+    mockHealth(true)
+    const demoLogin = vi
+      .fn()
+      .mockRejectedValue(new ApiError('Not Found', 404, 'Not Found'))
+    withProviders(<TryDemoButton />, { demoLogin })
+    const button = await screen.findByRole('button', { name: /try the demo/i })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The demo is not enabled on this server.',
+    )
+  })
+
+  it('stays disabled while another sign-in is running', async () => {
+    mockHealth(true)
+    const demoLogin = vi.fn()
+    withProviders(<TryDemoButton />, { demoLogin, isAuthBusy: true })
+    const button = await screen.findByRole('button', { name: /try the demo/i })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(demoLogin).not.toHaveBeenCalled()
   })
 })
