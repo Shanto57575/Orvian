@@ -263,7 +263,7 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
 
       {/* Conversation */}
       <div
-        className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-5 sm:px-5"
+        className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-5"
         aria-live="polite"
         aria-busy={isLoading}
       >
