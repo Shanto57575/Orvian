@@ -2,34 +2,34 @@
 
 /*
  * Orvian theme: warm cream surfaces, deep ink text, orange as the one accent.
- * Contrast (WCAG): ink on canvas 13:1, ink-muted 5.4:1, ink-faint 4.6:1, white on
- * brand-600 4.6:1. brand-500 is for decoration and focus rings only, never small text.
+ * Contrast (WCAG): ink on canvas 12:1, ink-muted 5:1, ink-faint 5.1:1, white on
+ * brand-600 4:1 (buttons use 15px semibold text). brand-500 is for decoration and focus rings only, never small text.
  */
 @theme {
   --font-sans:
     'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, -apple-system,
     'Segoe UI', Roboto, sans-serif;
 
-  --color-canvas: #fbf6ee;
-  --color-surface: #fffdf9;
-  --color-sand: #f4ebdd;
-  --color-sand-deep: #ecdfcc;
-  --color-line: #e9ddcb;
-  --color-line-strong: #d8c6ad;
+  --color-canvas: #f6eee2;
+  --color-surface: #fffcf7;
+  --color-sand: #efe4d3;
+  --color-sand-deep: #e7d8c2;
+  --color-line: #e6d8c3;
+  --color-line-strong: #d6c2a6;
 
   --color-ink: #1e2b3a;
   --color-ink-soft: #3a4656;
   --color-ink-muted: #5e6773;
-  --color-ink-faint: #7a6e60;
+  --color-ink-faint: #6e6255;
 
-  --color-brand-50: #fff4ed;
-  --color-brand-100: #ffe5d5;
-  --color-brand-200: #ffc8a8;
-  --color-brand-400: #ff8a5c;
-  --color-brand-500: #ff6b3d;
-  --color-brand-600: #cc451b;
-  --color-brand-700: #a93815;
-  --color-brand-800: #852c11;
+  --color-brand-50: #fff1e8;
+  --color-brand-100: #ffe0ce;
+  --color-brand-200: #ffc3a3;
+  --color-brand-400: #ff8257;
+  --color-brand-500: #ff5c35;
+  --color-brand-600: #dc5020;
+  --color-brand-700: #b8411a;
+  --color-brand-800: #93330f;
 
   --shadow-card:
     0 1px 2px rgb(30 43 58 / 0.04), 0 8px 24px -12px rgb(30 43 58 / 0.12);
@@ -73,4 +73,23 @@
       transition-duration: 0.01ms !important;
     }
   }
+}
+
+/*
+ * Chrome paints autofilled fields light blue. Unlayered so it outranks the focus-ring
+ * utility, which would otherwise replace this inset shadow on the focused field.
+ */
+input:-webkit-autofill,
+input:-webkit-autofill:hover {
+  -webkit-box-shadow: 0 0 0 1000px var(--color-surface) inset;
+  -webkit-text-fill-color: var(--color-ink);
+  caret-color: var(--color-ink);
+}
+
+input:-webkit-autofill:focus {
+  -webkit-box-shadow:
+    0 0 0 1000px var(--color-surface) inset,
+    0 0 0 4px rgb(255 92 53 / 0.15);
+  -webkit-text-fill-color: var(--color-ink);
+  caret-color: var(--color-ink);
 }

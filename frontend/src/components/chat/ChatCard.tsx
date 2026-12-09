@@ -353,13 +353,6 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
                   key={question}
                   type="button"
                   disabled={isLoading || isAuthLoading}
-                  title={
-                    canAsk
-                      ? undefined
-                      : isAuthenticated
-                        ? 'Verify your email to ask this'
-                        : 'Sign in to ask this'
-                  }
                   onClick={() => {
                     // Signed out or unverified: take the user to the step that unlocks it.
                     if (canAsk) void handleSend(question)

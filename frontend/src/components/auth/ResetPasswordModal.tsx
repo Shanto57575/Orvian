@@ -102,8 +102,7 @@ export function ResetPasswordModal({
               autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Create a password"
-              hint="At least 8 characters."
+              placeholder="At least 8 characters"
             />
             <PasswordField
               id="confirm-new-password"
@@ -113,7 +112,7 @@ export function ResetPasswordModal({
               autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Repeat your new password"
+              placeholder="Re-enter your new password"
             />
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
               <Button variant="ghost" onClick={handleClose}>

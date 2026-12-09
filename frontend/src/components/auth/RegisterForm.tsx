@@ -88,7 +88,7 @@ export function RegisterForm({
             autoComplete="name"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
-            placeholder="Alex Morgan"
+            placeholder="e.g. Jordan Lee"
           />
           <TextField
             id="register-email"
@@ -100,7 +100,7 @@ export function RegisterForm({
             inputMode="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@company.com"
+            placeholder="name@company.com"
           />
           <PasswordField
             id="register-password"
@@ -110,8 +110,7 @@ export function RegisterForm({
             autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Create a password"
-            hint="At least 8 characters."
+            placeholder="At least 8 characters"
           />
           <PasswordField
             id="register-confirm"
@@ -121,7 +120,7 @@ export function RegisterForm({
             autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
-            placeholder="Repeat your password"
+            placeholder="Re-enter your password"
           />
           <Button
             type="submit"
