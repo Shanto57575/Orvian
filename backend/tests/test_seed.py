@@ -142,3 +142,20 @@ def test_dataset_has_partly_paid_open_invoices() -> None:
             assert paid_by_invoice[inv["id"]] == inv["total_cents"]
         if inv["status"] == "void":
             assert inv["id"] not in paid_by_invoice
+
+
+def test_customer_roster_is_unique_and_plausible() -> None:
+    customers, _, _ = generate_dataset(DEFAULT_SEED, DEFAULT_ANCHOR, uuid.uuid4())
+    names = [c["name"] for c in customers]
+    emails = [c["email"] for c in customers]
+    assert len(names) == len(set(names)) == 40
+    assert len(set(emails)) == 40
+    # Reserved example domain only: never a deliverable address.
+    assert all(e.startswith("ap@") and e.endswith(".example.com") for e in emails)
+    # No two customers share a first word ("Keystone Studios", "Keystone Foods", ...).
+    first_words = [n.split()[0] for n in names]
+    assert len(first_words) == len(set(first_words))
+    for c in customers:
+        if c["name"].endswith("Pty Ltd"):
+            assert c["country"] == "AU"
+    assert {c["segment"] for c in customers} == {"smb", "mid_market", "enterprise"}

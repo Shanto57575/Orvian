@@ -23,6 +23,7 @@ All names, emails (``@example.com``) and amounts are fictional.
 import argparse
 import asyncio
 import random
+import re
 import sys
 import uuid
 from dataclasses import dataclass
@@ -42,72 +43,61 @@ DEMO_CURRENCY = "USD"
 DEFAULT_SEED = 42
 DEFAULT_ANCHOR = date(2026, 10, 15)
 HISTORY_MONTHS = 18
-CUSTOMER_COUNT = 40
 TAX_RATE_PERCENT = 8
 # Share of still-open invoices that already received a partial payment (part of the balance).
 PARTIAL_PAYMENT_RATE = 0.2
 _NAMESPACE = uuid.UUID("6f1c2a52-4d0e-4c39-9a57-0f2f6d1e8b10")
 
-_PREFIXES = [
-    "Aster",
-    "Bluefield",
-    "Cedar",
-    "Driftwood",
-    "Ember",
-    "Foxglove",
-    "Granite",
-    "Harbor",
-    "Ironwood",
-    "Juniper",
-    "Keystone",
-    "Lumen",
-    "Maple",
-    "Northgate",
-    "Oakridge",
-    "Pinecrest",
-    "Quarry",
-    "Redwood",
-    "Silverline",
-    "Tidewater",
-    "Upland",
-    "Vantage",
-    "Willow",
-    "Zenith",
-]
-_SUFFIXES = [
-    "Logistics",
-    "Dental Group",
-    "Hospitality",
-    "Builders",
-    "Analytics",
-    "Foods",
-    "Clinics",
-    "Manufacturing",
-    "Retail",
-    "Studios",
-    "Engineering",
-    "Outfitters",
-]
-_INDUSTRIES = {
-    "Logistics": "Transportation",
-    "Dental Group": "Healthcare",
-    "Hospitality": "Hospitality",
-    "Builders": "Construction",
-    "Analytics": "Software",
-    "Foods": "Food & Beverage",
-    "Clinics": "Healthcare",
-    "Manufacturing": "Manufacturing",
-    "Retail": "Retail",
-    "Studios": "Media",
-    "Engineering": "Professional Services",
-    "Outfitters": "Retail",
-}
-_COUNTRIES = ["US", "US", "US", "US", "CA", "GB", "AU"]
-# segment -> (weight, invoice probability per month, base subtotal cents, payment terms days)
-_SEGMENTS: dict[str, tuple[int, float, int, int]] = {
-    "smb": (55, 0.65, 180_000, 30),
-    "mid_market": (32, 0.80, 650_000, 30),
-    "enterprise": (13, 0.90, 2_400_000, 45),
+# Hand-written fictional customers: (name, industry, country, segment). Industry, country
+# and size fit the name (an "Ltd" in GB, a "Pty Ltd" in AU, a bakery is a small business).
+_CUSTOMERS: tuple[tuple[str, str, str, str], ...] = (
+    ("Harlow & Pierce Dental Group", "Healthcare", "US", "smb"),
+    ("Northfield Cold Storage Inc.", "Transportation", "US", "mid_market"),
+    ("Copperline Builders LLC", "Construction", "US", "mid_market"),
+    ("Sable Creek Brewing Co.", "Food & Beverage", "US", "smb"),
+    ("Meridian Pediatric Associates", "Healthcare", "US", "smb"),
+    ("Bramble Lane Bakery", "Food & Beverage", "US", "smb"),
+    ("Ostrander Machine Works", "Manufacturing", "US", "enterprise"),
+    ("Kestrel Analytics Inc.", "Software", "US", "mid_market"),
+    ("Redline Freight Partners", "Transportation", "US", "enterprise"),
+    ("Wexford Family Clinics", "Healthcare", "US", "mid_market"),
+    ("Blue Heron Hotel Group", "Hospitality", "US", "enterprise"),
+    ("Talbot & Greer Architects", "Professional Services", "US", "smb"),
+    ("Lakeshore Print & Sign", "Media", "US", "smb"),
+    ("Granite Peak Outfitters", "Retail", "US", "smb"),
+    ("Fairmount Veterinary Hospital", "Healthcare", "US", "smb"),
+    ("Ridgeway Electrical Contractors", "Construction", "US", "mid_market"),
+    ("Calloway Event Studios", "Media", "US", "smb"),
+    ("Ironbridge Fabrication Inc.", "Manufacturing", "US", "mid_market"),
+    ("Pinewood Senior Living", "Healthcare", "US", "enterprise"),
+    ("Marlowe Street Coffee Roasters", "Food & Beverage", "US", "smb"),
+    ("Tern Island Marina", "Hospitality", "US", "smb"),
+    ("Halvorsen Engineering PLLC", "Professional Services", "US", "smb"),
+    ("Cobalt Ridge Software", "Software", "US", "smb"),
+    ("Sunbelt Office Interiors", "Retail", "US", "mid_market"),
+    ("Delacroix Family Restaurants", "Hospitality", "US", "mid_market"),
+    ("Maple Hollow Construction Ltd.", "Construction", "CA", "smb"),
+    ("Laurentide Logistics Inc.", "Transportation", "CA", "enterprise"),
+    ("Pemberton Dental Centre", "Healthcare", "CA", "smb"),
+    ("Fraser Valley Growers Co-op", "Food & Beverage", "CA", "mid_market"),
+    ("Lakehead Outdoor Supply", "Retail", "CA", "smb"),
+    ("Ashcombe & Rowe Solicitors LLP", "Professional Services", "GB", "smb"),
+    ("Thornbury Precision Ltd", "Manufacturing", "GB", "mid_market"),
+    ("Kingsmere Hotels Ltd", "Hospitality", "GB", "mid_market"),
+    ("Holloway Lane Surgery", "Healthcare", "GB", "smb"),
+    ("Brackenridge Media Ltd", "Media", "GB", "smb"),
+    ("Coral Coast Hospitality Pty Ltd", "Hospitality", "AU", "mid_market"),
+    ("Southern Cross Haulage Pty Ltd", "Transportation", "AU", "mid_market"),
+    ("Wattle Grove Medical Centre", "Healthcare", "AU", "smb"),
+    ("Bluegum Software Pty Ltd", "Software", "AU", "smb"),
+    ("Ironbark Civil Pty Ltd", "Construction", "AU", "smb"),
+)
+CUSTOMER_COUNT = len(_CUSTOMERS)
+# segment -> (invoice probability per month, base subtotal cents, payment terms days)
+_SEGMENTS: dict[str, tuple[float, int, int]] = {
+    "smb": (0.65, 180_000, 30),
+    "mid_market": (0.80, 650_000, 30),
+    "enterprise": (0.90, 2_400_000, 45),
 }
 # payer profile -> (weight, min delay days, max delay days, probability of never paying)
 _PAYERS: dict[str, tuple[int, int, int, float]] = {
@@ -160,6 +150,11 @@ def _weighted(rng: random.Random, table: dict[str, Any]) -> str:
     return rng.choices(names, weights=[table[n][0] for n in names], k=1)[0]
 
 
+def _email_slug(name: str) -> str:
+    """'Harlow & Pierce Dental Group' -> 'harlow-and-pierce-dental-group'."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower().replace("&", "and")).strip("-")
+
+
 def _month_start(d: date, delta: int) -> date:
     index = d.year * 12 + (d.month - 1) + delta
     return date(index // 12, index % 12 + 1, 1)
@@ -178,28 +173,24 @@ def generate_dataset(
     partial_rng = random.Random(seed * 7919 + 1)
     first_month = _month_start(anchor, -(HISTORY_MONTHS - 1))
 
-    names = [f"{p} {s}" for p in _PREFIXES for s in _SUFFIXES]
-    rng.shuffle(names)
+    roster = list(_CUSTOMERS)
+    rng.shuffle(roster)
 
     customers: list[dict[str, Any]] = []
     profiles: dict[str, tuple[str, str]] = {}
-    for i in range(CUSTOMER_COUNT):
+    for i, (name, industry, country, segment) in enumerate(roster):
         ref = f"CUST-{i + 1:04d}"
-        name = names[i]
-        suffix = next(s for s in _SUFFIXES if name.endswith(s))
-        segment = _weighted(rng, _SEGMENTS)
         payer = _weighted(rng, _PAYERS)
         profiles[ref] = (segment, payer)
-        slug = name.lower().replace(" ", "-").replace("&", "and")
         customers.append(
             {
                 "id": _uid("customer", ref),
                 "account_id": account_id,
                 "external_ref": ref,
                 "name": name,
-                "email": f"ap@{slug}.example.com",
-                "industry": _INDUSTRIES[suffix],
-                "country": rng.choice(_COUNTRIES),
+                "email": f"ap@{_email_slug(name)}.example.com",
+                "industry": industry,
+                "country": country,
                 "segment": segment,
                 "created_at": _timestamp(first_month - timedelta(days=rng.randint(10, 400))),
             }
@@ -209,7 +200,7 @@ def generate_dataset(
     for customer in customers:
         ref = customer["external_ref"]
         segment, _ = profiles[ref]
-        _, probability, base, _ = _SEGMENTS[segment]
+        probability, base, _ = _SEGMENTS[segment]
         size = rng.uniform(0.6, 1.6)
         for m in range(HISTORY_MONTHS):
             month = _month_start(first_month, m)
@@ -227,7 +218,7 @@ def generate_dataset(
     payments: list[dict[str, Any]] = []
     for seq, (issue, ref, subtotal) in enumerate(drafts, start=1):
         segment, payer = profiles[ref]
-        terms = _SEGMENTS[segment][3]
+        terms = _SEGMENTS[segment][2]
         _, min_delay, max_delay, never_pay = _PAYERS[payer]
         number = f"INV-{seq:06d}"
         invoice_id = _uid("invoice", number)
