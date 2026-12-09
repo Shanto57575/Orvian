@@ -82,8 +82,8 @@ variable names.
    | `CORS_ORIGINS` | JSON list: `["https://orviansi.vercel.app"]` |
    | `SESSION_COOKIE_SAMESITE` | `lax` (the cookies are first-party through the rewrite) |
    | `LLM_PROVIDERS` | `gemini,groq,openai`. Providers without a key are skipped. |
-   | `GEMINI_API_KEY`, `GEMINI_MODEL` | Free key from Google AI Studio. Model defaults to `gemini-2.5-flash`. |
-   | `GROQ_API_KEY`, `GROQ_MODEL` | Free key from the Groq console. Model defaults to `llama-3.3-70b-versatile`. |
+   | `GEMINI_API_KEY`, `GEMINI_MODEL` | Free key from Google AI Studio. Model defaults to `gemini-3.5-flash-lite`. |
+   | `GROQ_API_KEY`, `GROQ_MODEL` | Free key from the Groq console. Model defaults to `openai/gpt-oss-120b`. |
    | `OPENAI_API_KEY`, `OPENAI_MODEL` | Paid last resort for chat, **and** required for embeddings |
    | `EMBEDDING_PROVIDER` | `openai`. Never `deterministic` in production. |
    | `EMBEDDING_MODEL` | `text-embedding-3-small`; must match the model the documents were seeded with |

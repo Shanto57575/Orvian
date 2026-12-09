@@ -22,6 +22,7 @@ from app.ai.providers import (
     FallbackChatClient,
     ProviderConfig,
     configured_providers,
+    provider_config_failure_reason,
     to_langchain_messages,
     tool_definitions,
     transient_failure_reason,
@@ -179,13 +180,39 @@ async def test_non_transient_error_does_not_fall_back() -> None:
     assert groq.calls == 0
 
 
-async def test_auth_failure_reported_without_fallback() -> None:
-    gemini = FakeChatModel(script=[FakeHTTPError(401)])
-    groq = FakeChatModel(script=[_answer()])
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_provider_specific_failure_falls_back_and_logs_error(
+    status: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A revoked key or retired model on one provider must not take chat down."""
+    gemini = FakeChatModel(script=[FakeHTTPError(status)])
+    groq = FakeChatModel(script=[_answer("From Groq.")])
+    with caplog.at_level(logging.ERROR, logger="app.ai.providers"):
+        response = await _client(("gemini", gemini), ("groq", groq)).complete(MESSAGES, [])
+    assert response.content == "From Groq."
+    assert groq.calls == 1
+    record = next(r for r in caplog.records if r.levelno == logging.ERROR)
+    assert "provider=gemini" in record.getMessage()
+    assert "GEMINI_MODEL" in record.getMessage()
+
+
+@pytest.mark.parametrize(("status", "code"), [(401, "auth_failed"), (404, "model_unavailable")])
+async def test_provider_specific_failure_everywhere_is_reported(status: int, code: str) -> None:
+    client = _client(
+        ("gemini", FakeChatModel(script=[FakeHTTPError(status)])),
+        ("groq", FakeChatModel(script=[FakeHTTPError(status)])),
+    )
     with pytest.raises(LLMError) as err:
-        await _client(("gemini", gemini), ("groq", groq)).complete(MESSAGES, [])
-    assert err.value.code == "auth_failed"
-    assert groq.calls == 0
+        await client.complete(MESSAGES, [])
+    assert err.value.code == code
+
+
+def test_provider_config_failure_reason() -> None:
+    assert provider_config_failure_reason(FakeHTTPError(401)) == "auth_failed"
+    assert provider_config_failure_reason(FakeHTTPError(403)) == "auth_failed"
+    assert provider_config_failure_reason(FakeHTTPError(404)) == "model_unavailable"
+    assert provider_config_failure_reason(FakeHTTPError(400)) is None
+    assert provider_config_failure_reason(FakeHTTPError(429)) is None
 
 
 async def test_all_providers_unavailable_raises_llm_error() -> None:
