@@ -1,6 +1,7 @@
 """Application configuration loaded from backend/.env using Pydantic Settings."""
 
 import os
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -132,6 +133,10 @@ class Settings(BaseSettings):
     DEMO_USER_EMAIL: str = "demo-visitor@orvian.local"
     DEMO_SESSION_HOURS: int = Field(default=2, ge=1, le=24)
     DEMO_LOGIN_RATE_LIMIT: str = "5/minute"
+    # Freezes "today" for demo accounts so the seeded snapshot never goes stale (overdue
+    # ages, "this month"). Unset: the real UTC date. Seed with the same date (the seed
+    # script defaults its anchor to this value).
+    DEMO_AS_OF_DATE: date | None = None
 
     # Google OAuth
     GOOGLE_OAUTH_CLIENT_ID: str | None = None
@@ -202,6 +207,12 @@ class Settings(BaseSettings):
         if v is None:
             return None
         return validate_neon_ssl_mode(v, "DIRECT_DATABASE_URL", is_direct=True)
+
+    @field_validator("DEMO_AS_OF_DATE", mode="before")
+    @classmethod
+    def blank_demo_as_of_is_unset(cls, v: object) -> object:
+        # "DEMO_AS_OF_DATE=" in an env file means "not set", not an invalid date.
+        return None if isinstance(v, str) and not v.strip() else v
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":

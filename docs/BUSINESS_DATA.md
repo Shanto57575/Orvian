@@ -56,8 +56,12 @@ User -> /api/v1/chat (FastAPI)
 ## Synthetic Data & Document Seeding
 
 1. **Business Data Seed (`backend/scripts/seed_business_data.py`)**:
-   - Uses a fixed seed (default `42`) and anchor date (default `2026-10-15`).
-   - Produces identical UUID5 identifiers and row counts across runs.
+   - Uses a fixed seed (default `42`). The anchor date is the snapshot's "today": the newest invoices are issued just
+     before it. It defaults to `DEMO_AS_OF_DATE` when set, otherwise today's UTC date (`--anchor-date` overrides).
+   - The same seed and anchor produce identical UUID5 identifiers and rows across runs.
+   - **Keep the demo fresh:** set `DEMO_AS_OF_DATE` on the API to the anchor used for seeding. Demo accounts are then
+     answered as of that date (aging, "this month"), so the snapshot never goes stale. Non-demo accounts always use
+     the real date. Without it, re-seed occasionally; aging otherwise drifts as real days pass.
 2. **Policy Document Seed (`backend/scripts/seed_documents.py`)**:
    - Parses the 5 Markdown policy documents in `backend/data/policies/`, chunks by section, generates embeddings, and upserts idempotently using `checksum_sha256`.
 

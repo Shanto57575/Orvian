@@ -15,6 +15,7 @@ from app.ai.orchestrator import NO_ACCOUNT_ANSWER
 from app.ai.pricing import embedding_cost_usd
 from app.ai.providers import build_fallback_client
 from app.ai.runners import get_chat_runner
+from app.auth.demo import business_as_of
 from app.auth.dependencies import require_verified_user, validate_csrf
 from app.auth.limiter import limiter
 from app.business.service import BusinessDataService
@@ -91,6 +92,7 @@ async def chat(
             correlation_id,
         )
 
+    as_of = await business_as_of(db, user.account_id, as_of, settings.DEMO_AS_OF_DATE)
     service = BusinessDataService(db, user.account_id, as_of)
     document_service = DocumentRetrievalService(
         db,

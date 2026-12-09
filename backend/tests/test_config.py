@@ -1,6 +1,7 @@
 """Tests for application configuration, Neon SSL enforcement, URL parsing, and Alembic escaping."""
 
 import pytest
+from pydantic import ValidationError
 
 from app.config import (
     BACKEND_DIR,
@@ -132,3 +133,15 @@ def test_test_suite_ignores_local_env_file() -> None:
     assert settings.ENVIRONMENT == "test"
     assert settings.SESSION_COOKIE_SECURE is False
     assert settings.OPENAI_API_KEY is None
+
+
+def test_demo_as_of_date_blank_means_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import date
+
+    monkeypatch.setenv("DEMO_AS_OF_DATE", "")
+    assert Settings().DEMO_AS_OF_DATE is None
+    monkeypatch.setenv("DEMO_AS_OF_DATE", "2026-10-15")
+    assert date(2026, 10, 15) == Settings().DEMO_AS_OF_DATE
+    monkeypatch.setenv("DEMO_AS_OF_DATE", "not-a-date")
+    with pytest.raises(ValidationError):
+        Settings()

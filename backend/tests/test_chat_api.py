@@ -289,3 +289,75 @@ async def test_chat_handles_llm_provider_errors(
         assert res.json()["detail"]["code"] == "llm_unavailable"
     finally:
         app.dependency_overrides.pop(get_llm_client, None)
+
+
+@pytest.mark.asyncio
+async def test_demo_accounts_use_frozen_as_of_date(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DEMO_AS_OF_DATE freezes "today" for demo accounts only (prompt and response)."""
+    from datetime import date
+
+    from app.api.v1 import chat as chat_module
+    from app.db.models import Account
+
+    frozen = date(2026, 10, 15)
+    monkeypatch.setattr(chat_module.settings, "DEMO_AS_OF_DATE", frozen)
+    fix = await build_business_fixture(db_session)  # fixture accounts are demo accounts
+    real = Account(name="Real Co", slug="real-co", is_demo=False)
+    db_session.add(real)
+    await db_session.flush()
+    _, real_token = await create_user_with_session(
+        db_session, "real@example.com", real.id, verified=True
+    )
+
+    llm = ScriptedLLMClient(
+        [
+            LLMResponse(content="Nothing to report.", tool_calls=[]),
+            LLMResponse(content="Nothing to report.", tool_calls=[]),
+        ]
+    )
+    app.dependency_overrides[get_llm_client] = lambda: llm
+    try:
+        demo_res = await async_client.post(
+            "/api/v1/chat",
+            json={"message": "Status?"},
+            headers={"Authorization": f"Bearer {fix.token_a}"},
+        )
+        real_res = await async_client.post(
+            "/api/v1/chat",
+            json={"message": "Status?"},
+            headers={"Authorization": f"Bearer {real_token}"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+
+    assert demo_res.status_code == real_res.status_code == 200
+    assert demo_res.json()["as_of"] == frozen.isoformat()
+    assert real_res.json()["as_of"] == AS_OF.isoformat()
+    demo_prompt = str(llm.recorded_messages[0][0]["content"])
+    real_prompt = str(llm.recorded_messages[1][0]["content"])
+    assert frozen.isoformat() in demo_prompt
+    assert AS_OF.isoformat() in real_prompt
+
+
+@pytest.mark.asyncio
+async def test_unset_demo_as_of_uses_real_date(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    fix = await build_business_fixture(db_session)
+    assert settings.DEMO_AS_OF_DATE is None
+    llm = ScriptedLLMClient([LLMResponse(content="Nothing to report.", tool_calls=[])])
+    app.dependency_overrides[get_llm_client] = lambda: llm
+    try:
+        res = await async_client.post(
+            "/api/v1/chat",
+            json={"message": "Status?"},
+            headers={"Authorization": f"Bearer {fix.token_a}"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+    assert res.status_code == 200
+    assert res.json()["as_of"] == AS_OF.isoformat()

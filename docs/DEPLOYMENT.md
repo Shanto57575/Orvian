@@ -44,6 +44,7 @@ variable names.
    OpenAI's. `--force` re-embeds any chunks written by the old offline fallback.
    ```powershell
    $env:ENVIRONMENT = "development"
+   $env:DEMO_AS_OF_DATE = "<YYYY-MM-DD>"   # e.g. today; set the same value on Render (item 5)
    $env:OPENAI_API_KEY = "<key>"
    uv run python -m scripts.seed_business_data --demo-user
    uv run python -m scripts.seed_documents --force
@@ -86,6 +87,7 @@ variable names.
    | `ORCHESTRATOR` | `graph` (or `loop` to switch back to the original orchestrator) |
    | `DEMO_LOGIN_ENABLED` | `true` to show a working **Try the demo** button |
    | `DEMO_USER_EMAIL` | Optional. Must match the email used in item 3 (default `demo-visitor@orvian.local`). |
+   | `DEMO_AS_OF_DATE` | Recommended: the date the demo was seeded with in item 3 (`YYYY-MM-DD`). Demo accounts are answered as of that date, so aging and "this month" never go stale. |
    | `DEMO_SESSION_HOURS`, `DEMO_LOGIN_RATE_LIMIT`, `CHAT_RATE_LIMIT` | Optional; defaults are 2 h, `5/minute`, `10/minute` |
    | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI` | Redirect: `https://orviansi.vercel.app/api/v1/auth/google/callback` |
    | `RESEND_API_KEY` or `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME` | Email verification and password reset |
