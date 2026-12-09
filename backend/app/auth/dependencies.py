@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.auth.security import hash_token
+from app.auth.security import csrf_token_for_session, hash_token
 from app.config import get_settings
 from app.db.models import User, UserSession
 from app.db.session import get_db_session
@@ -105,28 +105,51 @@ def require_role(required_role: str) -> Callable[[User], User]:
     return role_checker
 
 
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
+
+
 def validate_csrf(request: Request) -> None:
-    """Validate CSRF double-submit token on state-mutating requests
-    when a cookie session is active.
+    """Signed double-submit CSRF check for state-changing requests on a cookie session.
+
+    The X-CSRF-Token header must equal the token derived from this request's session cookie
+    (see ``csrf_token_for_session``). A cross-site page cannot read the CSRF cookie, cannot
+    set the header without a CORS preflight, and cannot plant a cookie value that validates.
+    Bearer-token requests carry no ambient credentials and are not checked.
     """
-    # CSRF protection applies when requests use browser cookie sessions
-    has_session_cookie = bool(request.cookies.get(settings.SESSION_COOKIE_NAME))
+    session_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
+    if not session_token or request.method not in _UNSAFE_METHODS:
+        return
+    csrf_header = request.headers.get("X-CSRF-Token") or ""
+    expected = csrf_token_for_session(session_token)
+    if not csrf_header or not secrets.compare_digest(csrf_header, expected):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSRF validation failed. Missing or invalid X-CSRF-Token.",
+        )
 
-    if has_session_cookie and request.method in (
-        "POST",
-        "PUT",
-        "DELETE",
-        "PATCH",
-    ):
-        csrf_cookie = request.cookies.get(settings.CSRF_COOKIE_NAME)
-        csrf_header = request.headers.get("X-CSRF-Token")
 
-        if (
-            not csrf_cookie
-            or not csrf_header
-            or not secrets.compare_digest(csrf_cookie, csrf_header)
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="CSRF validation failed. Missing or invalid X-CSRF-Token.",
-            )
+def require_script_request(request: Request) -> None:
+    """Refuse state-changing requests that a cross-site HTML form could send.
+
+    For endpoints with no JSON body (which already forces a preflight): a form or simple
+    fetch cannot add X-Requested-With without a CORS preflight, and CORSMiddleware only
+    allows that for the configured origins. Our own frontend always sends it.
+    """
+    if request.headers.get("X-Requested-With") != "XMLHttpRequest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-site request refused.",
+        )
+
+
+async def get_optional_session(
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> UserSession | None:
+    """The active session, or None when the credential is missing, expired or revoked."""
+    try:
+        return await get_current_session(request, db)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            return None
+        raise

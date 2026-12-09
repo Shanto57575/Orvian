@@ -31,6 +31,9 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const headers = new Headers(options.headers || {})
   headers.set('Accept', 'application/json')
+  // Marks the request as coming from our script. A cross-site HTML form cannot set it, and
+  // the backend requires it on body-less sign-in endpoints such as demo-login.
+  headers.set('X-Requested-With', 'XMLHttpRequest')
 
   const method = (options.method || 'GET').toUpperCase()
   if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {

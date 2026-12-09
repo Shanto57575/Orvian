@@ -116,12 +116,13 @@ variable names.
    try { Invoke-WebRequest -Method Post https://orviansi.vercel.app/api/v1/chat -ContentType 'application/json' -Body '{"message":"hi"}' } catch { $_.Exception.Response.StatusCode.value__ }
    # Demo login, then one real question through the Vercel rewrite (expect status ok and a DOC-REFUNDS citation):
    $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-   Invoke-RestMethod -Method Post https://orviansi.vercel.app/api/v1/auth/demo-login -WebSession $s | Out-Null
+   Invoke-RestMethod -Method Post https://orviansi.vercel.app/api/v1/auth/demo-login -WebSession $s -Headers @{ 'X-Requested-With' = 'XMLHttpRequest' } | Out-Null
    $csrf = $s.Cookies.GetCookies('https://orviansi.vercel.app')['orvian_csrf'].Value
    $r = Invoke-RestMethod -Method Post https://orviansi.vercel.app/api/v1/chat -WebSession $s -Headers @{ 'X-CSRF-Token' = $csrf } -ContentType 'application/json' -Body '{"message":"Who approves a 10,000 USD refund?"}'
    $r.status; $r.citations.citation_id; $r.usage | Format-List provider, model, latency_ms, estimated_cost_usd
    ```
-   A 404 from `demo-login` means `DEMO_LOGIN_ENABLED` is not `true`. A 503 means the demo user
+   A 403 from `demo-login` means the `X-Requested-With` header is missing (see
+   `docs/AUTHENTICATION.md`). A 404 means `DEMO_LOGIN_ENABLED` is not `true`. A 503 means the demo user
    was not seeded (item 3). Finally, check in a browser: open https://orviansi.vercel.app,
    click **Try the demo** and ask "Who approves a
    10,000 USD refund?". The answer should cite `DOC-REFUNDS` and show provider, model, latency

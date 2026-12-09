@@ -217,6 +217,10 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
         """Enforce strict production security: no default secrets, secure cookies, SMTP."""
+        if "*" in self.CORS_ORIGINS:
+            # Credentials are allowed, so a wildcard would let Starlette reflect any origin
+            # that sends cookies, letting every website make authenticated requests.
+            raise ValueError("CORS_ORIGINS must list explicit origins; '*' is not allowed.")
         if self.ENVIRONMENT == "production":
             if self.AUTH_SECRET_KEY == DEFAULT_DEV_SECRET or len(self.AUTH_SECRET_KEY) < 32:
                 raise ValueError(

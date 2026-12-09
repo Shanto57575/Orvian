@@ -1,6 +1,8 @@
 """Cryptographic and token security utilities for Orvian authentication."""
 
+import base64
 import hashlib
+import hmac
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -58,9 +60,19 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def generate_csrf_token() -> str:
-    """Generate a cryptographically secure CSRF token."""
-    return secrets.token_urlsafe(32)
+def csrf_token_for_session(session_token: str) -> str:
+    """CSRF token bound to one session (signed double-submit).
+
+    HMAC-SHA256 of the session token under AUTH_SECRET_KEY. The server can recompute it for
+    any request, so a cookie planted by another origin never validates, and no extra state
+    is stored. It reveals nothing about the session token itself.
+    """
+    digest = hmac.new(
+        settings.AUTH_SECRET_KEY.encode("utf-8"),
+        b"orvian-csrf:" + session_token.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 def create_signed_token(

@@ -11,6 +11,7 @@ from app.ai.embeddings import DeterministicEmbeddingClient
 from app.ai.llm import ChatMessage, LLMResponse, ToolCallRequest
 from app.ai.tools import ToolSpec
 from app.api.v1.chat import get_as_of_date, get_embedding_client, get_llm_client
+from app.auth.security import csrf_token_for_session
 from app.config import get_settings
 from app.documents.ingestion import ingest_policy_documents
 from app.main import app
@@ -49,7 +50,7 @@ def override_chat_deps() -> Generator[None, None, None]:
 
 
 def _auth_headers(token: str) -> tuple[dict[str, str], dict[str, str]]:
-    csrf = "csrf-hybrid-test-token"
+    csrf = csrf_token_for_session(token)
     cookies = {
         settings.SESSION_COOKIE_NAME: token,
         settings.CSRF_COOKIE_NAME: csrf,

@@ -17,8 +17,8 @@ from app.auth.email import (
 )
 from app.auth.security import (
     create_signed_token,
+    csrf_token_for_session,
     decode_signed_token,
-    generate_csrf_token,
     generate_numeric_otp,
     generate_session_token,
     hash_password,
@@ -498,7 +498,7 @@ class AuthService:
         db.add(session)
         await db.commit()
 
-        csrf_token = generate_csrf_token()
+        csrf_token = csrf_token_for_session(raw_session_token)
         max_age_seconds = int((session_expires - now).total_seconds())
         return user, raw_session_token, csrf_token, max_age_seconds
 
@@ -629,7 +629,7 @@ class AuthService:
         db.add(session)
         await db.commit()
 
-        csrf_token = generate_csrf_token()
+        csrf_token = csrf_token_for_session(raw_session_token)
         max_age_seconds = int((session_expires - now).total_seconds())
         return user, raw_session_token, csrf_token, max_age_seconds
 

@@ -11,6 +11,7 @@ from app.ai.llm import ChatMessage, LLMError, LLMResponse, ToolCallRequest
 from app.ai.orchestrator import LIMIT_REACHED_ANSWER, NO_ACCOUNT_ANSWER, UNGROUNDED_ANSWER
 from app.ai.tools import ToolSpec
 from app.api.v1.chat import get_as_of_date, get_llm_client
+from app.auth.security import csrf_token_for_session
 from app.config import get_settings
 from app.main import app
 from tests.factories import AS_OF, build_business_fixture, create_user_with_session
@@ -64,11 +65,12 @@ async def test_chat_requires_email_verification(
 
     # Use matching session + CSRF cookie & header
     async_client.cookies.set(settings.SESSION_COOKIE_NAME, unverified_token)
-    async_client.cookies.set(settings.CSRF_COOKIE_NAME, "test-csrf-token")
+    csrf = csrf_token_for_session(unverified_token)
+    async_client.cookies.set(settings.CSRF_COOKIE_NAME, csrf)
     res = await async_client.post(
         "/api/v1/chat",
         json={"message": "What is our revenue?"},
-        headers={"X-CSRF-Token": "test-csrf-token"},
+        headers={"X-CSRF-Token": csrf},
     )
     assert res.status_code == 403
     assert "email verification required" in res.json()["detail"].lower()

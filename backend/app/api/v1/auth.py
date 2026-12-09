@@ -4,7 +4,7 @@ import base64
 import hashlib
 import logging
 import secrets
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.demo import get_demo_user, is_demo_user
 from app.auth.dependencies import (
     get_current_session,
-    get_current_user,
+    get_optional_session,
+    require_script_request,
     require_verified_user,
     validate_csrf,
 )
@@ -27,7 +28,7 @@ from app.auth.oauth import (
     get_google_authorization_url,
     is_google_oauth_configured,
 )
-from app.auth.security import generate_csrf_token
+from app.auth.security import csrf_token_for_session
 from app.auth.service import AuthService
 from app.config import get_settings
 from app.db.models import User, UserSession
@@ -172,7 +173,7 @@ async def login(
     raw_token, _, expires_at = await AuthService.create_user_session(
         db, user.id, client_ip, user_agent
     )
-    csrf_token = generate_csrf_token()
+    csrf_token = csrf_token_for_session(raw_token)
 
     max_age = int(settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400)
     _set_auth_cookies(response, raw_token, csrf_token, max_age)
@@ -188,6 +189,8 @@ async def login(
     "/demo-login",
     response_model=AuthResponse,
     status_code=status.HTTP_200_OK,
+    # No request body, so without this a cross-site <form> could sign a visitor in.
+    dependencies=[Depends(require_script_request)],
 )
 @limiter.limit(settings.DEMO_LOGIN_RATE_LIMIT)
 async def demo_login(
@@ -207,7 +210,7 @@ async def demo_login(
         request.headers.get("User-Agent"),
         lifetime=lifetime,
     )
-    csrf_token = generate_csrf_token()
+    csrf_token = csrf_token_for_session(raw_token)
     _set_auth_cookies(response, raw_token, csrf_token, int(lifetime.total_seconds()))
     return AuthResponse(
         user=UserResponse.model_validate(user),
@@ -222,12 +225,23 @@ async def demo_login(
     dependencies=[Depends(validate_csrf)],
 )
 async def logout(
+    request: Request,
     response: Response,
-    session: UserSession = Depends(get_current_session),
+    session: UserSession | None = Depends(get_optional_session),
     db: AsyncSession = Depends(get_db_session),
 ) -> MessageResponse:
-    """Revoke the active session and remove session cookies."""
-    await AuthService.revoke_session_by_hash(db, session.token_hash)
+    """Revoke the active session and remove session cookies.
+
+    An already expired or revoked session still gets its cookies cleared, so the browser
+    always ends up signed out instead of being stuck with a dead cookie.
+    """
+    if session is not None:
+        await AuthService.revoke_session_by_hash(db, session.token_hash)
+    elif not request.cookies.get(settings.SESSION_COOKIE_NAME):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Please log in.",
+        )
     _clear_auth_cookies(response)
     return MessageResponse(message="Successfully signed out.")
 
@@ -315,10 +329,34 @@ async def reset_password(
 
 @router.get("/me", response_model=UserResponse)
 async def get_me(
-    current_user: User = Depends(get_current_user),
+    request: Request,
+    response: Response,
+    session: UserSession = Depends(get_current_session),
 ) -> UserResponse:
-    """Retrieve profile and verification status of current authenticated user."""
-    return UserResponse.model_validate(current_user)
+    """Retrieve profile and verification status of current authenticated user.
+
+    Also re-issues the CSRF cookie when it is missing or was not derived from this session
+    (for example a session created before tokens were session-bound), so the app's next
+    state-changing request passes the CSRF check without forcing a new sign-in.
+    """
+    raw_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
+    if raw_token:
+        expected = csrf_token_for_session(raw_token)
+        if request.cookies.get(settings.CSRF_COOKIE_NAME) != expected:
+            expires_at = session.expires_at
+            if expires_at.tzinfo is None:  # SQLite returns naive UTC datetimes
+                expires_at = expires_at.replace(tzinfo=UTC)
+            remaining = int((expires_at - datetime.now(UTC)).total_seconds())
+            response.set_cookie(
+                key=settings.CSRF_COOKIE_NAME,
+                value=expected,
+                httponly=False,
+                secure=settings.SESSION_COOKIE_SECURE,
+                samesite=settings.SESSION_COOKIE_SAMESITE,
+                max_age=max(remaining, 0),
+                path="/",
+            )
+    return UserResponse.model_validate(session.user)
 
 
 @router.get("/sessions", response_model=list[SessionResponse])
@@ -436,7 +474,7 @@ async def google_callback(
     user_agent = request.headers.get("User-Agent")
 
     raw_token, _, _ = await AuthService.create_user_session(db, user.id, client_ip, user_agent)
-    csrf_token = generate_csrf_token()
+    csrf_token = csrf_token_for_session(raw_token)
     max_age = int(settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400)
 
     # Redirect to frontend callback page

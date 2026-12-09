@@ -59,3 +59,28 @@ For Orvian:
 2. **Phase 2 Implementation**:
    - If self-contained native Windows development without third-party services is prioritized, implement **Option 3** (`authlib` + `pwdlib[argon2]` + database session revocation).
    - If the team opts for a zero-boilerplate managed provider, **Clerk** / **Supabase Auth** can be wired seamlessly by exchanging the token dependency for JWKS verification.
+
+## CSRF protection
+
+Sessions are an `HttpOnly` cookie (`orvian_session`, `SameSite=Lax`, `Secure` in production).
+The frontend calls the API on its own origin (Vite proxy locally, a Vercel rewrite in
+production), so both cookies are first-party.
+
+- **Signed double-submit token.** The CSRF cookie (`orvian_csrf`, readable by scripts) holds
+  `HMAC-SHA256(AUTH_SECRET_KEY, session token)`. Every state-changing request on a cookie
+  session (`POST /chat`, `/auth/logout`, `/auth/logout-all`) must send the same value in
+  `X-CSRF-Token`. The server recomputes it from the session cookie, so a cookie planted by
+  another origin never validates, and no extra state is stored.
+- **Cookie repair.** `GET /auth/me` re-issues the CSRF cookie when it is missing or was not
+  derived from the current session (for example, sessions created before tokens were bound),
+  so existing sign-ins keep working.
+- **Login CSRF.** Sign-in endpoints take JSON bodies; FastAPI rejects `text/plain` and form
+  bodies, so a cross-site page cannot submit them without a CORS preflight. `demo-login` has no
+  body, so it also requires `X-Requested-With: XMLHttpRequest`, which our frontend sends on
+  every request and a cross-site form cannot set.
+- **CORS.** `CORS_ORIGINS` must list explicit origins. Settings refuse `*`, because credentials
+  are allowed and a wildcard would let any website make authenticated requests.
+- **Logout** always clears both cookies, even when the session already expired or was revoked,
+  but still requires the CSRF header whenever a session cookie is present.
+- Bearer-token requests (`Authorization` header) carry no ambient credentials and skip the
+  CSRF check.
