@@ -135,7 +135,7 @@ export function VerifyEmailNotice({ onOpenOtp }: VerifyEmailNoticeProps = {}) {
             type="button"
             onClick={handleResend}
             disabled={isResending}
-            className="font-semibold text-red-700 underline hover:text-red-900"
+            className="cursor-pointer font-semibold text-red-700 underline hover:text-red-900 disabled:cursor-not-allowed"
           >
             Resend Link
           </button>
@@ -164,7 +164,7 @@ export function VerifyEmailNotice({ onOpenOtp }: VerifyEmailNoticeProps = {}) {
             <button
               type="button"
               onClick={onOpenOtp}
-              className="inline-flex items-center gap-1.5 rounded-md bg-amber-700 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-800"
+              className="cursor-pointer inline-flex items-center gap-1.5 rounded-md bg-amber-700 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-800"
             >
               <span>Enter Code</span>
             </button>
@@ -178,7 +178,7 @@ export function VerifyEmailNotice({ onOpenOtp }: VerifyEmailNoticeProps = {}) {
               type="button"
               onClick={handleResend}
               disabled={isResending}
-              className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60"
+              className="cursor-pointer inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isResending ? (
                 <>
@@ -197,7 +197,7 @@ export function VerifyEmailNotice({ onOpenOtp }: VerifyEmailNoticeProps = {}) {
             href="https://github.com"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 hover:text-amber-950"
+            className="cursor-pointer inline-flex items-center gap-1 text-xs font-medium text-amber-800 hover:text-amber-950"
           >
             <span>Need Help?</span>
             <ExternalLink className="h-3 w-3" />

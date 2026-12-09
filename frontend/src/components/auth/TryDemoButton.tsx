@@ -44,7 +44,7 @@ export function TryDemoButton({ size = 'sm', onSignedIn }: TryDemoButtonProps) {
         type="button"
         onClick={handleClick}
         disabled={disabled}
-        className={`inline-flex items-center gap-2 rounded-lg bg-slate-900 font-semibold text-white shadow-xs transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60 ${sizeClasses}`}
+        className={`cursor-pointer inline-flex items-center gap-2 rounded-lg bg-slate-900 font-semibold text-white shadow-xs transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60 ${sizeClasses}`}
       >
         {pending || waking ? (
           <Loader2 className="h-4 w-4 animate-spin" />

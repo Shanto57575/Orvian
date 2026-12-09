@@ -80,6 +80,7 @@
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
     font-family:
+      'Plus Jakarta Sans Variable',
       system-ui,
       -apple-system,
       BlinkMacSystemFont,

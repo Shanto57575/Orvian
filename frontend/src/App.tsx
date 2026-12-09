@@ -14,6 +14,7 @@ import { UserMenu } from './components/auth/UserMenu'
 import { TryDemoButton } from './components/auth/TryDemoButton'
 import { ServerStatusBanner } from './components/ServerStatusBanner'
 import { ChatCard } from './components/chat/ChatCard'
+import { OrvianLogo } from './components/brand/OrvianLogo'
 
 const REPO_URL = 'https://github.com/Shanto57575/Orvian'
 
@@ -113,12 +114,7 @@ function MainContent() {
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-sm font-bold text-white">
-              O
-            </div>
-            <span className="text-base font-bold tracking-tight text-slate-900">
-              Orvian
-            </span>
+            <OrvianLogo />
             <span className="hidden items-center gap-1 text-xs text-slate-500 sm:inline-flex">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
               Synthetic Business Data Only
@@ -134,7 +130,7 @@ function MainContent() {
                 <button
                   type="button"
                   onClick={() => setAuthView('login')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
                 >
                   <LogIn className="h-3.5 w-3.5" />
                   <span>Sign In</span>
@@ -180,7 +176,7 @@ function MainContent() {
             <button
               type="button"
               onClick={() => setAuthView(null)}
-              className="absolute -top-3 -right-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white text-slate-500 shadow-md transition hover:bg-slate-100 hover:text-slate-800"
+              className="cursor-pointer absolute -top-3 -right-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white text-slate-500 shadow-md transition hover:bg-slate-100 hover:text-slate-800"
               aria-label="Close dialog"
             >
               <X className="h-4 w-4" />
@@ -261,7 +257,7 @@ function MainContent() {
         Orvian &middot; all data is synthetic &middot;{' '}
         <a
           href={REPO_URL}
-          className="font-medium text-slate-700 underline-offset-2 hover:underline"
+          className="cursor-pointer font-medium text-slate-700 underline-offset-2 hover:underline"
           target="_blank"
           rel="noreferrer"
         >

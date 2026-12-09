@@ -245,7 +245,7 @@ export function VerifyOtpModal({
         <button
           type="submit"
           disabled={isSubmitting || !isComplete}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="cursor-pointer flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isSubmitting ? (
             <>
@@ -265,7 +265,7 @@ export function VerifyOtpModal({
             type="button"
             onClick={handleResend}
             disabled={resendCountdown > 0 || isResending}
-            className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-700 disabled:text-slate-400 disabled:cursor-not-allowed"
+            className="cursor-pointer inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-700 disabled:text-slate-400 disabled:cursor-not-allowed"
           >
             {isResending ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -283,7 +283,7 @@ export function VerifyOtpModal({
         <button
           type="button"
           onClick={onSwitchToLogin}
-          className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 transition mt-1"
+          className="cursor-pointer inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 transition mt-1"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>Back to Sign In</span>
