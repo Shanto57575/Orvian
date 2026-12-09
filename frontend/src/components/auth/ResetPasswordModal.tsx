@@ -89,10 +89,7 @@ export function ResetPasswordModal({
         </div>
       ) : (
         <form onSubmit={handleSubmit}>
-          <fieldset
-            disabled={isSubmitting}
-            className="m-0 min-w-0 space-y-4 border-0 p-0"
-          >
+          <fieldset disabled={isSubmitting} className="min-w-0 space-y-4">
             {error && <Alert tone="error">{error}</Alert>}
             <PasswordField
               id="new-password"

@@ -110,6 +110,34 @@ async def _send_resend(
             )
 
 
+class EmailConfigurationError(RuntimeError):
+    """Email cannot be sent until the operator fixes configuration; retrying will not help."""
+
+
+def _smtp_login(server: smtplib.SMTP, user: str, password: str) -> None:
+    """Log in with a single AUTH mechanism so the server's real reply is reported.
+
+    smtplib.login() tries mechanisms in turn. Gmail hangs up after a rejected AUTH PLAIN, so
+    the next attempt fails with "Connection unexpectedly closed" and hides the actual 535
+    "Username and Password not accepted". Using PLAIN alone keeps that reply.
+    """
+    server.ehlo_or_helo_if_needed()
+    try:
+        if "PLAIN" in str(server.esmtp_features.get("auth", "")).upper().split():
+            server.user, server.password = user, password
+            server.auth("PLAIN", server.auth_plain)
+        else:
+            server.login(user, password)
+    except smtplib.SMTPAuthenticationError as exc:
+        raw = exc.smtp_error
+        reply = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
+        raise EmailConfigurationError(
+            f"SMTP login rejected ({exc.smtp_code}): check SMTP_USER and SMTP_PASSWORD. "
+            "For Gmail, use a 16-character App Password from an account with 2-Step "
+            f"Verification. Server said: {reply.splitlines()[0] if reply else 'no detail'}"
+        ) from exc
+
+
 def _send_smtp_sync(
     to_email: str,
     subject: str,
@@ -140,7 +168,7 @@ def _send_smtp_sync(
             context=tls_context,
             timeout=timeout,
         ) as server:
-            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            _smtp_login(server, settings.SMTP_USER, settings.SMTP_PASSWORD)
             server.send_message(msg)
     else:
         with smtplib.SMTP(
@@ -149,7 +177,7 @@ def _send_smtp_sync(
             timeout=timeout,
         ) as server:
             server.starttls(context=tls_context)
-            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            _smtp_login(server, settings.SMTP_USER, settings.SMTP_PASSWORD)
             server.send_message(msg)
 
 
@@ -572,6 +600,14 @@ async def deliver_outbox_message(outbox_id: uuid.UUID) -> bool:
                 msg.processed_at = datetime.now(UTC)
                 await session.commit()
                 return True
+            except EmailConfigurationError as exc:
+                # Bad credentials or settings: retrying cannot succeed, so fail once, loudly.
+                msg.attempts += 1
+                msg.last_error = str(exc)[:1000]
+                msg.status = "failed"
+                await session.commit()
+                logger.error("Outbox email to %s not sent: %s", msg.recipient, exc)
+                return False
             except Exception as exc:
                 msg.attempts += 1
                 msg.last_error = str(exc)[:1000]

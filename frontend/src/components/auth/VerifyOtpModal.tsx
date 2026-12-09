@@ -189,8 +189,8 @@ export function VerifyOtpModal({
         title="Check your email"
         description={
           <>
-            Enter the 6-digit code we sent to{' '}
-            <strong className="font-semibold break-all text-ink">
+            Enter the 6-digit code we sent to
+            <strong className="mt-0.5 block font-semibold [overflow-wrap:anywhere] text-ink">
               {email}
             </strong>
           </>
@@ -208,8 +208,8 @@ export function VerifyOtpModal({
         </Alert>
       )}
 
-      <form onSubmit={handleManualSubmit} className="space-y-6">
-        <fieldset className="m-0 min-w-0 border-0 p-0">
+      <form onSubmit={handleManualSubmit} className="flex flex-col gap-6">
+        <fieldset className="min-w-0">
           <legend className="sr-only">6-digit verification code</legend>
           <div className="flex items-center justify-between gap-1.5 sm:justify-center sm:gap-2.5">
             {digits.map((digit, index) => (
