@@ -76,10 +76,7 @@ export function RegisterForm({
       )}
 
       <form onSubmit={handleSubmit}>
-        <fieldset
-          disabled={busy}
-          className="m-0 min-w-0 space-y-4 border-0 p-0"
-        >
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
           <TextField
             id="register-name"
             label="Full name (optional)"
