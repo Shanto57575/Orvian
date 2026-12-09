@@ -222,3 +222,80 @@ async def test_monthly_trend(db_session: AsyncSession) -> None:
     # October
     assert points["2026-10"].invoiced == Decimal("250.50")
     assert points["2026-10"].collected == Decimal("200.00")
+
+
+async def _dispute(db_session: AsyncSession, account_id: object, number: str) -> None:
+    from sqlalchemy import update
+
+    from app.db.models import Invoice
+
+    await db_session.execute(
+        update(Invoice)
+        .where(Invoice.account_id == account_id, Invoice.invoice_number == number)
+        .values(disputed_on=date(2026, 9, 20), dispute_reason="pricing")
+    )
+    await db_session.flush()
+
+
+@pytest.mark.asyncio
+async def test_disputed_invoices_stay_unpaid_and_are_reported(db_session: AsyncSession) -> None:
+    fix = await build_business_fixture(db_session)
+    await _dispute(db_session, fix.account_a, "INV-A2")  # 340.00 outstanding, 7 days overdue
+    service = BusinessDataService(db_session, fix.account_a, AS_OF)
+
+    unpaid = await service.unpaid_invoices(overdue_only=False)
+    # Still counted in outstanding and aging exactly as before.
+    assert unpaid.total_matching == 4
+    assert unpaid.totals[0].outstanding == Decimal("723.95")
+    assert unpaid.totals[0].disputed_invoice_count == 1
+    assert unpaid.totals[0].disputed_outstanding == Decimal("340.00")
+    rows = {r.invoice_number: r for r in unpaid.invoices}
+    assert rows["INV-A2"].disputed is True
+    assert rows["INV-A2"].disputed_on == date(2026, 9, 20)
+    assert rows["INV-A2"].dispute_reason == "pricing"
+    assert rows["INV-A5"].disputed is False and rows["INV-A5"].dispute_reason is None
+
+    disputed = await service.unpaid_invoices(overdue_only=False, disputed_only=True)
+    assert disputed.disputed_only is True
+    assert [r.invoice_number for r in disputed.invoices] == ["INV-A2"]
+
+    summary = await service.customer_summary("CUST-0001")
+    assert summary.totals[0].disputed_invoice_count == 1
+    assert summary.totals[0].disputed_outstanding == Decimal("340.00")
+    other = await service.customer_summary("CUST-0002")
+    assert other.totals[0].disputed_invoice_count == 0
+
+
+@pytest.mark.asyncio
+async def test_disputes_are_tenant_isolated(db_session: AsyncSession) -> None:
+    fix = await build_business_fixture(db_session)
+    await _dispute(db_session, fix.account_b, "INV-B1")
+    service_a = BusinessDataService(db_session, fix.account_a, AS_OF)
+    result = await service_a.unpaid_invoices(overdue_only=False, disputed_only=True)
+    assert result.total_matching == 0
+    assert result.invoices == []
+
+
+@pytest.mark.asyncio
+async def test_dispute_columns_are_constrained(db_session: AsyncSession) -> None:
+    from sqlalchemy import update
+    from sqlalchemy.exc import IntegrityError
+
+    from app.db.models import Invoice
+
+    fix = await build_business_fixture(db_session)
+    await db_session.commit()
+    bad_values: list[dict[str, object]] = [
+        {"disputed_on": date(2026, 9, 20), "dispute_reason": None},  # pair must be set together
+        {"disputed_on": date(2026, 9, 20), "dispute_reason": "because"},  # not allowlisted
+        {"disputed_on": date(2026, 9, 1), "dispute_reason": "pricing"},  # before issue date
+    ]
+    for values in bad_values:
+        with pytest.raises(IntegrityError):
+            await db_session.execute(
+                update(Invoice)
+                .where(Invoice.account_id == fix.account_a, Invoice.invoice_number == "INV-A2")
+                .values(**values)
+            )
+            await db_session.flush()
+        await db_session.rollback()

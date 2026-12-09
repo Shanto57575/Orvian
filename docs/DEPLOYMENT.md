@@ -16,7 +16,8 @@ so session and CSRF cookies are first-party and `SameSite=Lax` works. All other 
 - The live Render API was **stale**. `GET /openapi.json` listed only auth and health routes, with
   no `/api/v1/chat`, even though `main` has had that route since 23 October. Render is either not
   auto-deploying from `main`, or its builds are failing. Item 4 below fixes this.
-- The database in the local `backend/.env` is at migration `0005_document_rag (head)`. Item 2
+- The database in the local `backend/.env` is at migration `0005_document_rag`; `main` now adds
+  `0006_invoice_disputes`, so item 2 must run `upgrade head` before re-seeding. Item 2
   checks that this is the same database Render uses.
 
 ## Owner checklist
@@ -34,9 +35,11 @@ variable names.
    ```powershell
    $env:DATABASE_URL = "<pooled string>"
    $env:DIRECT_DATABASE_URL = "<direct string>"
-   uv run alembic current        # expect: 0005_document_rag (head)
-   uv run alembic upgrade head   # only if it is not at head; 0004 and 0005 are additive
+   uv run alembic current        # expect: 0006_invoice_disputes (head)
+   uv run alembic upgrade head   # if not at head; 0004-0006 are additive (0006 adds two nullable columns)
    ```
+   Do this **before** item 4: the new API code reads the 0006 columns, so deploying it to an
+   unmigrated database breaks invoice questions.
 
 3. **Laptop terminal**, same shell: seed the synthetic company, the shared demo user and the
    policy documents. The seed scripts refuse `ENVIRONMENT=production`, so set `development` for

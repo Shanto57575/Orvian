@@ -98,6 +98,10 @@ class UnpaidInvoicesArgs(_ToolArgs):
         pattern=CUSTOMER_REF_PATTERN,
         description="Optional exact customer reference such as CUST-0007, or null.",
     )
+    disputed_only: bool = Field(
+        default=False,
+        description="true = only invoices the customer has formally disputed.",
+    )
     limit: int = Field(
         default=20, ge=1, le=MAX_UNPAID_LIMIT, description="Max invoice rows to list (1-50)."
     )
@@ -177,6 +181,7 @@ async def _unpaid(ctx: ToolContext, raw: BaseModel) -> BaseModel:
         overdue_only=args.overdue_only,
         min_days_overdue=args.min_days_overdue,
         customer_ref=args.customer_ref,
+        disputed_only=args.disputed_only,
         limit=args.limit,
     )
 
@@ -225,14 +230,15 @@ TOOLS: Mapping[str, ToolSpec] = MappingProxyType(
             ToolSpec(
                 "list_unpaid_invoices",
                 "Unpaid or overdue invoices with outstanding balances, totals and aging "
-                "buckets, as of today. Optionally filter by customer reference.",
+                "buckets, as of today, including whether each is disputed. Optionally filter "
+                "by customer reference or to disputed invoices only.",
                 UnpaidInvoicesArgs,
                 _unpaid,
             ),
             ToolSpec(
                 "get_customer_summary",
-                "Lifetime invoiced, collected, outstanding and overdue amounts for one "
-                "customer, by exact customer reference.",
+                "Lifetime invoiced, collected, outstanding, overdue and disputed amounts for "
+                "one customer, by exact customer reference.",
                 CustomerSummaryArgs,
                 _customer,
             ),

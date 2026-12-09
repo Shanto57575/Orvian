@@ -175,6 +175,7 @@ class BusinessDataService:
         overdue_only: bool = False,
         min_days_overdue: int = 0,
         customer_ref: str | None = None,
+        disputed_only: bool = False,
         limit: int = 20,
     ) -> UnpaidInvoicesResult:
         if not 1 <= limit <= MAX_UNPAID_LIMIT:
@@ -194,6 +195,8 @@ class BusinessDataService:
                 Invoice.currency,
                 Invoice.total_cents,
                 paid_cents.label("paid_cents"),
+                Invoice.disputed_on,
+                Invoice.dispute_reason,
             )
             .join(
                 Customer,
@@ -217,19 +220,36 @@ class BusinessDataService:
         normalized_ref = customer_ref.strip().upper() if customer_ref else None
         if normalized_ref:
             stmt = stmt.where(Customer.external_ref == normalized_ref)
+        if disputed_only:
+            stmt = stmt.where(Invoice.disputed_on.is_not(None))
 
         rows = (await self._session.execute(stmt)).all()
 
-        totals: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+        # currency -> [count, outstanding, disputed count, disputed outstanding]
+        totals: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0])
         aging: dict[tuple[AgingBucketName, str], list[int]] = defaultdict(lambda: [0, 0])
         invoices: list[UnpaidInvoiceRow] = []
-        for number, ref, name, issue_date, due_date, currency, total, paid_value in rows:
+        for (
+            number,
+            ref,
+            name,
+            issue_date,
+            due_date,
+            currency,
+            total,
+            paid_value,
+            disputed_on,
+            dispute_reason,
+        ) in rows:
             total_cents = int(total)
             paid_int = int(paid_value)
             outstanding = total_cents - paid_int
             days_overdue = max(0, (self._as_of - due_date).days)
             totals[currency][0] += 1
             totals[currency][1] += outstanding
+            if disputed_on is not None:
+                totals[currency][2] += 1
+                totals[currency][3] += outstanding
             bucket = aging[(_aging_bucket(days_overdue), currency)]
             bucket[0] += 1
             bucket[1] += outstanding
@@ -246,6 +266,9 @@ class BusinessDataService:
                         total=cents_to_decimal(total_cents),
                         paid=cents_to_decimal(paid_int),
                         outstanding=cents_to_decimal(outstanding),
+                        disputed=disputed_on is not None,
+                        disputed_on=disputed_on,
+                        dispute_reason=dispute_reason,
                     )
                 )
 
@@ -254,11 +277,18 @@ class BusinessDataService:
             overdue_only=effective_overdue,
             min_days_overdue=min_days_overdue,
             customer_ref=normalized_ref,
+            disputed_only=disputed_only,
             total_matching=len(rows),
             returned=len(invoices),
             truncated=len(rows) > len(invoices),
             totals=[
-                OutstandingTotal(currency=c, invoice_count=v[0], outstanding=cents_to_decimal(v[1]))
+                OutstandingTotal(
+                    currency=c,
+                    invoice_count=v[0],
+                    outstanding=cents_to_decimal(v[1]),
+                    disputed_invoice_count=v[2],
+                    disputed_outstanding=cents_to_decimal(v[3]),
+                )
                 for c, v in sorted(totals.items())
             ],
             aging=[
@@ -298,6 +328,7 @@ class BusinessDataService:
                     Invoice.due_date,
                     Invoice.total_cents,
                     func.coalesce(paid.c.paid_cents, 0),
+                    Invoice.disputed_on,
                 )
                 .outerjoin(paid, paid.c.invoice_id == Invoice.id)
                 .where(
@@ -329,10 +360,11 @@ class BusinessDataService:
             )
         ).all()
 
-        # currency -> [invoiced, collected, outstanding, overdue, open_count, overdue_count]
-        agg: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
+        # currency -> [invoiced, collected, outstanding, overdue, open_count, overdue_count,
+        #              disputed_outstanding, disputed_count]
+        agg: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0, 0, 0, 0, 0])
         first_invoice: date | None = None
-        for currency, status, issue_date, due_date, total, paid_value in invoice_rows:
+        for currency, status, issue_date, due_date, total, paid_value, disputed_on in invoice_rows:
             agg[currency][0] += int(total)
             first_invoice = issue_date if first_invoice is None else min(first_invoice, issue_date)
             if status == "open":
@@ -343,6 +375,9 @@ class BusinessDataService:
                     if due_date < self._as_of:
                         agg[currency][3] += inv.outstanding_cents
                         agg[currency][5] += 1
+                    if disputed_on is not None:
+                        agg[currency][6] += inv.outstanding_cents
+                        agg[currency][7] += 1
         last_payment: date | None = None
         for currency, collected, last_paid in payment_rows:
             agg[currency][1] += int(collected or 0)
@@ -368,6 +403,8 @@ class BusinessDataService:
                     overdue_outstanding=cents_to_decimal(v[3]),
                     open_invoice_count=v[4],
                     overdue_invoice_count=v[5],
+                    disputed_outstanding=cents_to_decimal(v[6]),
+                    disputed_invoice_count=v[7],
                 )
                 for c, v in sorted(agg.items())
             ],
