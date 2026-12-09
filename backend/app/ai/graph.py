@@ -19,6 +19,7 @@ Services and the LLM client are bound by closure when the graph is built, so the
 only plain data.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal, TypedDict, cast
@@ -33,12 +34,14 @@ from app.ai.orchestrator import (
     ChatStatus,
     assistant_message_for,
     available_tool_specs,
+    complete_turn,
     evaluate_final_answer,
     exceeds_limits,
     initial_messages,
     record_usage,
     tool_result_message,
 )
+from app.ai.streaming import AnswerStream, ChatEventSink
 from app.ai.tools import ToolExecution, execute_tool
 from app.business.service import BusinessDataService
 from app.documents.service import DocumentRetrievalService
@@ -72,11 +75,15 @@ def build_chat_graph(
     service: BusinessDataService,
     document_service: DocumentRetrievalService | None,
     limits: GraphLimits,
+    stream: AnswerStream | None = None,
 ) -> CompiledStateGraph[ChatGraphState, Any, ChatGraphState, ChatGraphState]:
     tool_specs = available_tool_specs(document_service)
+    answer_stream = stream or AnswerStream(None)
 
     async def agent(state: ChatGraphState) -> dict[str, Any]:
-        response = await llm.complete(state["messages"], tool_specs)
+        response = await complete_turn(
+            llm, state["messages"], tool_specs, answer_stream, state["executions"]
+        )
         record_usage(state["usage"], response)
         return {"last_response": response, "iterations": state["iterations"] + 1}
 
@@ -102,6 +109,7 @@ def build_chat_graph(
         executions = list(state["executions"])
         # Sequential on purpose: one read-only AsyncSession is not concurrency-safe.
         for call in response.tool_calls:
+            await answer_stream.tool_started(call.name)
             execution = await execute_tool(
                 service, call.name, call.arguments, document_service=document_service
             )
@@ -167,15 +175,21 @@ async def run_chat_graph(
     max_tool_calls: int,
     document_service: DocumentRetrievalService | None = None,
     max_input_tokens: int = 16000,
+    history: Sequence[Mapping[str, str]] = (),
+    events: ChatEventSink | None = None,
 ) -> ChatOutcome:
     """Same contract as ``run_chat``; ``LLMError`` from the client propagates."""
     limits = GraphLimits(max_iterations, max_tool_calls, max_input_tokens)
     graph = build_chat_graph(
-        llm=llm, service=service, document_service=document_service, limits=limits
+        llm=llm,
+        service=service,
+        document_service=document_service,
+        limits=limits,
+        stream=AnswerStream(events),
     )
     usage = ChatOutcome(answer="", status="ok")
     initial: ChatGraphState = {
-        "messages": initial_messages(message, as_of),
+        "messages": initial_messages(message, as_of, history),
         "executions": [],
         "last_response": None,
         "iterations": 0,

@@ -12,7 +12,7 @@ Guarantees:
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
@@ -20,6 +20,7 @@ from typing import Literal
 from app.ai.llm import ChatMessage, LLMClient, LLMResponse
 from app.ai.pricing import chat_cost_usd
 from app.ai.prompts import build_system_prompt
+from app.ai.streaming import AnswerStream, ChatEventSink
 from app.ai.tools import (
     DOCUMENT_RAG_TOOLS,
     SQL_BUSINESS_TOOLS,
@@ -54,6 +55,25 @@ _MONEY_PATTERN = re.compile(
 _NUMERIC_TOKEN_RE = re.compile(r"\b\d[\d,]*(?:\.\d{2})?\b")
 _RECORD_ID_RE = re.compile(r"\b(?:INV-[A-Z0-9-]+|CUST-\d{4})\b")
 _CITATION_TAG_RE = re.compile(r"\[(DOC-[A-Z0-9-]+#C\d{2,3})\]")
+CITATION_TAG_RE = _CITATION_TAG_RE
+# Several IDs in one pair of brackets, e.g. "[DOC-A#C01, DOC-A#C03]".
+_CITATION_ID = r"DOC-[A-Z0-9-]+#C\d{2,3}"
+CITATION_GROUP_RE = re.compile(rf"\[({_CITATION_ID}(?:\s*[,;]\s*{_CITATION_ID})+)\]")
+
+
+def split_citation_groups(text: str) -> str:
+    """Rewrite grouped tags as one tag per ID, so each is verified on its own."""
+    return CITATION_GROUP_RE.sub(
+        lambda m: "".join(f"[{cid}]" for cid in re.split(r"\s*[,;]\s*", m.group(1))),
+        text,
+    )
+
+
+# Conversation memory: the last few turns resolve follow-ups ("summarize that"). They are
+# context only; figures must still come from tools in the current turn (see the prompt and
+# ``looks_ungrounded``). Older turns are dropped and long answers are cut to bound tokens.
+MAX_HISTORY_MESSAGES = 6
+MAX_HISTORY_CHARS = 1500
 
 
 @dataclass
@@ -69,6 +89,9 @@ class ChatOutcome:
     model: str | None = None
     # Paid-plan list-price estimate of all chat calls in this turn (even on a free tier).
     llm_cost_usd: float = 0.0
+    # False when a model that answered is missing from the price table: the estimate is
+    # then incomplete and must not be shown as a (misleadingly low) figure.
+    cost_complete: bool = True
 
 
 def record_usage(outcome: ChatOutcome, response: LLMResponse) -> None:
@@ -80,7 +103,9 @@ def record_usage(outcome: ChatOutcome, response: LLMResponse) -> None:
     if response.model is not None:
         outcome.model = response.model
         cost = chat_cost_usd(response.model, response.input_tokens, response.output_tokens)
-        if cost is not None:
+        if cost is None:
+            outcome.cost_complete = False
+        else:
             outcome.llm_cost_usd += cost
 
 
@@ -151,12 +176,18 @@ def _collect_retrieved_chunks(
     return by_id
 
 
+def retrieved_citation_ids(executions: Sequence[ToolExecution]) -> set[str]:
+    """Citation IDs of every excerpt actually retrieved this turn."""
+    return set(_collect_retrieved_chunks(executions))
+
+
 def verify_and_extract_citations(
     answer: str, executions: Sequence[ToolExecution]
 ) -> tuple[str, list[DocumentCitation]]:
     """Strip unverified `[DOC-...#C..]` tags and return verified DocumentCitation items."""
     available = _collect_retrieved_chunks(executions)
     cited_ids_in_order: list[str] = []
+    answer = split_citation_groups(answer)
 
     for match in _CITATION_TAG_RE.finditer(answer):
         cid = match.group(1)
@@ -227,11 +258,45 @@ def available_tool_specs(document_service: DocumentRetrievalService | None) -> l
     ]
 
 
-def initial_messages(message: str, as_of: date) -> list[ChatMessage]:
+def conversation_context(history: Sequence[Mapping[str, str]]) -> list[ChatMessage]:
+    """The most recent earlier turns, trimmed, starting with a user turn."""
+    recent = [
+        {"role": turn["role"], "content": turn["content"]}
+        for turn in history
+        if turn.get("role") in ("user", "assistant") and turn.get("content")
+    ][-MAX_HISTORY_MESSAGES:]
+    while recent and recent[0]["role"] != "user":
+        recent.pop(0)
+    for turn in recent:
+        if len(turn["content"]) > MAX_HISTORY_CHARS:
+            turn["content"] = turn["content"][:MAX_HISTORY_CHARS].rstrip() + " …"
+    return recent
+
+
+def initial_messages(
+    message: str, as_of: date, history: Sequence[Mapping[str, str]] = ()
+) -> list[ChatMessage]:
     return [
         {"role": "system", "content": build_system_prompt(as_of)},
+        *conversation_context(history),
         {"role": "user", "content": message},
     ]
+
+
+async def complete_turn(
+    llm: LLMClient,
+    messages: Sequence[ChatMessage],
+    tool_specs: Sequence[ToolSpec],
+    stream: AnswerStream,
+    executions: Sequence[ToolExecution],
+) -> LLMResponse:
+    """One model call, streaming its text only when the stream gate allows it."""
+    sink = stream.text_sink(executions)
+    if sink is None:
+        return await llm.complete(messages, tool_specs)
+    response = await llm.complete(messages, tool_specs, on_text=sink)
+    await stream.response_finished(bool(response.tool_calls))
+    return response
 
 
 def exceeds_limits(
@@ -277,14 +342,17 @@ async def run_chat(
     max_tool_calls: int,
     document_service: DocumentRetrievalService | None = None,
     max_input_tokens: int = 16000,
+    history: Sequence[Mapping[str, str]] = (),
+    events: ChatEventSink | None = None,
 ) -> ChatOutcome:
     """Run the bounded tool loop. ``LLMError`` from the client propagates to the caller."""
     tool_specs = available_tool_specs(document_service)
-    messages = initial_messages(message, as_of)
+    messages = initial_messages(message, as_of, history)
     outcome = ChatOutcome(answer="", status="ok")
+    stream = AnswerStream(events)
 
     for _ in range(max_iterations):
-        response = await llm.complete(messages, tool_specs)
+        response = await complete_turn(llm, messages, tool_specs, stream, outcome.tool_calls)
         record_usage(outcome, response)
 
         if not response.tool_calls:
@@ -304,6 +372,7 @@ async def run_chat(
 
         messages.append(assistant_message_for(response))
         for call in response.tool_calls:
+            await stream.tool_started(call.name)
             execution = await execute_tool(
                 service,
                 call.name,

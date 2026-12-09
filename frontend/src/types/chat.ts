@@ -32,8 +32,8 @@ export interface ChatUsage {
   output_tokens: number
   embedding_tokens?: number
   latency_ms?: number
-  /** Paid-plan list-price estimate, even when a free tier answered. */
-  estimated_cost_usd?: number
+  /** Paid-plan list-price estimate, even when a free tier answered; null if unknown. */
+  estimated_cost_usd?: number | null
 }
 
 export type ChatResponseStatus =
@@ -49,9 +49,24 @@ export interface ChatResponse {
   correlation_id: string
 }
 
+export interface ChatHistoryTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
 export interface ChatRequest {
   message: string
+  /** Earlier turns, oldest first, so follow-up questions have context. */
+  history?: ChatHistoryTurn[]
 }
+
+/** One Server-Sent Event from POST /api/v1/chat/stream. */
+export type ChatStreamEvent =
+  | { type: 'step'; tool: string }
+  | { type: 'delta'; text: string }
+  | { type: 'reset' }
+  | { type: 'final'; response: ChatResponse }
+  | { type: 'error'; code: string; message: string; correlation_id?: string }
 
 export interface ChatErrorDetail {
   code: string

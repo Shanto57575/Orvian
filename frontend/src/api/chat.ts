@@ -1,5 +1,5 @@
-import { ApiError, apiRequest } from './auth'
-import type { ChatRequest, ChatResponse } from '../types/chat'
+import { ApiError, apiFetch } from './auth'
+import type { ChatRequest, ChatResponse, ChatStreamEvent } from '../types/chat'
 
 export class ChatApiError extends Error {
   code: string
@@ -101,18 +101,91 @@ export function toChatApiError(err: unknown): ChatApiError {
   )
 }
 
+export interface ChatStreamHandlers {
+  /** A data lookup started (tool name, e.g. `get_revenue_summary`). */
+  onStep?: (tool: string) => void
+  /** More answer text. Only sent once the server knows it will not withhold the answer. */
+  onDelta?: (text: string) => void
+  /** Discard the text streamed so far (it was a preamble to more lookups). */
+  onReset?: () => void
+}
+
+function parseEvent(block: string): ChatStreamEvent | null {
+  const data = block
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).trimStart())
+    .join('\n')
+  if (!data) return null
+  try {
+    return JSON.parse(data) as ChatStreamEvent
+  } catch {
+    return null
+  }
+}
+
 export const chatApi = {
-  /** Pass `signal` to let the user stop a question that is taking too long. */
-  async sendMessage(
+  /**
+   * Ask a question and receive the answer as it is produced. Resolves to the verified
+   * answer, which replaces anything streamed. Pass `signal` to let the user stop it.
+   */
+  async streamMessage(
     request: ChatRequest,
+    handlers: ChatStreamHandlers = {},
     signal?: AbortSignal,
   ): Promise<ChatResponse> {
     try {
-      return await apiRequest<ChatResponse>('/api/v1/chat', {
+      const response = await apiFetch('/api/v1/chat/stream', {
         method: 'POST',
         body: JSON.stringify(request),
+        headers: { Accept: 'text/event-stream' },
         signal,
       })
+      if (!response.body) {
+        throw new ChatApiError(
+          'This browser cannot receive streamed answers.',
+          'stream_unsupported',
+        )
+      }
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+        let boundary = buffer.indexOf('\n\n')
+        while (boundary !== -1) {
+          const event = parseEvent(buffer.slice(0, boundary))
+          buffer = buffer.slice(boundary + 2)
+          boundary = buffer.indexOf('\n\n')
+          if (!event) continue
+          switch (event.type) {
+            case 'step':
+              handlers.onStep?.(event.tool)
+              break
+            case 'delta':
+              handlers.onDelta?.(event.text)
+              break
+            case 'reset':
+              handlers.onReset?.()
+              break
+            case 'final':
+              void reader.cancel().catch(() => undefined)
+              return event.response
+            case 'error':
+              throw new ChatApiError(
+                event.message,
+                event.code,
+                event.correlation_id,
+              )
+          }
+        }
+      }
+      throw new ChatApiError(
+        'The answer was cut off before it finished. Please try again.',
+        'stream_incomplete',
+      )
     } catch (err: unknown) {
       throw toChatApiError(err)
     }

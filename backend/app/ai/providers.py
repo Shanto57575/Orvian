@@ -22,6 +22,7 @@ from typing import Any, cast
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
+    AIMessageChunk,
     BaseMessage,
     HumanMessage,
     SystemMessage,
@@ -29,7 +30,7 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import Runnable, RunnableLambda
 
-from app.ai.llm import ChatMessage, LLMError, LLMResponse, ToolCallRequest
+from app.ai.llm import ChatMessage, LLMError, LLMResponse, TextSink, ToolCallRequest
 from app.ai.tools import ToolSpec
 from app.config import Settings
 
@@ -395,8 +396,13 @@ class FallbackChatClient:
         return primary.with_fallbacks(fallbacks, exceptions_to_handle=(ProviderUnavailableError,))
 
     async def complete(
-        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        on_text: TextSink | None = None,
     ) -> LLMResponse:
+        if on_text is not None:
+            return await self._complete_streaming(messages, tools, on_text)
         chain = self.build_chain(tools)
         try:
             result = await chain.ainvoke(to_langchain_messages(messages))
@@ -415,6 +421,87 @@ class FallbackChatClient:
             )
             raise LLMError("provider_error") from exc
         return _to_llm_response(cast(_ProviderResult, result))
+
+    async def _complete_streaming(
+        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec], on_text: TextSink
+    ) -> LLMResponse:
+        """Stream one model call, falling back on the same failures as ``complete``.
+
+        A provider can be skipped only before it has produced text: once words have reached
+        the user, a mid-answer failure is reported instead of silently restarting elsewhere.
+        """
+        definitions = tool_definitions(tools)
+        lc_messages = to_langchain_messages(messages)
+        first_reason: str | None = None
+        for config, model in self._models:
+            if config.name in PAID_PROVIDERS:
+                logger.warning(
+                    "llm.paid_provider_reached provider=%s model=%s",
+                    config.name,
+                    config.model,
+                    extra={"provider": config.name, "model": config.model},
+                )
+            bound = model.bind_tools(definitions) if definitions else model
+            aggregate: AIMessageChunk | None = None
+            # A model without native streaming yields one complete AIMessage instead.
+            whole: AIMessage | None = None
+            emitted = False
+            try:
+                async for chunk in bound.astream(lc_messages):
+                    if isinstance(chunk, AIMessageChunk):
+                        aggregate = chunk if aggregate is None else aggregate + chunk
+                    elif isinstance(chunk, AIMessage):
+                        whole = chunk
+                    else:
+                        continue
+                    text = chunk.text
+                    if text:
+                        emitted = True
+                        await on_text(text)
+            except Exception as exc:
+                reason = transient_failure_reason(exc) or provider_config_failure_reason(exc)
+                if emitted or reason is None:
+                    if _is_auth_failure(exc):
+                        raise LLMError("auth_failed") from exc
+                    logger.warning(
+                        "llm.provider_error provider=%s error_type=%s",
+                        config.name,
+                        type(exc).__name__,
+                        extra={"provider": config.name, "error_type": type(exc).__name__},
+                    )
+                    raise LLMError("provider_error") from exc
+                log = (
+                    logger.error
+                    if reason in ("auth_failed", "model_unavailable")
+                    else logger.warning
+                )
+                log(
+                    "llm.provider_unavailable provider=%s model=%s reason=%s",
+                    config.name,
+                    config.model,
+                    reason,
+                    extra={"provider": config.name, "model": config.model, "reason": reason},
+                )
+                first_reason = first_reason or reason
+                continue
+            if whole is not None:
+                return _to_llm_response(
+                    _ProviderResult(provider=config.name, model=config.model, message=whole)
+                )
+            if aggregate is None:
+                raise LLMError("empty_response")
+            message = AIMessage(
+                content=aggregate.content,
+                additional_kwargs=aggregate.additional_kwargs,
+                response_metadata=aggregate.response_metadata,
+                tool_calls=aggregate.tool_calls,
+                usage_metadata=aggregate.usage_metadata,
+                id=aggregate.id,
+            )
+            return _to_llm_response(
+                _ProviderResult(provider=config.name, model=config.model, message=message)
+            )
+        raise LLMError(first_reason or "provider_error")
 
 
 def build_fallback_client(settings: Settings) -> FallbackChatClient | None:

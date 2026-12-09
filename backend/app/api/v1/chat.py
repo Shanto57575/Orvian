@@ -1,12 +1,16 @@
 """Protected AI operations analyst chat endpoint."""
 
+import asyncio
+import json
 import logging
 import re
 import time
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import EmbeddingClient, build_embedding_client
@@ -15,6 +19,7 @@ from app.ai.orchestrator import NO_ACCOUNT_ANSWER
 from app.ai.pricing import embedding_cost_usd
 from app.ai.providers import build_fallback_client
 from app.ai.runners import get_chat_runner
+from app.ai.streaming import ChatEvent, ChatEventSink
 from app.auth.demo import business_as_of
 from app.auth.dependencies import require_verified_user, validate_csrf
 from app.auth.limiter import limiter
@@ -60,30 +65,11 @@ def _error(status_code: int, code: str, message: str, correlation_id: str) -> HT
     )
 
 
-@router.post("", response_model=ChatResponse, dependencies=[Depends(validate_csrf)])
-@limiter.limit(settings.CHAT_RATE_LIMIT)
-async def chat(
-    request: Request,
-    response: Response,
-    data: ChatRequest,
-    user: User = Depends(require_verified_user),
-    db: AsyncSession = Depends(get_read_only_db_session),
-    llm: LLMClient | None = Depends(get_llm_client),
-    embedder: EmbeddingClient = Depends(get_embedding_client),
-    as_of: date = Depends(get_as_of_date),
-) -> ChatResponse:
-    """Answer a business question using only approved, account-scoped read-only tools."""
-    correlation_id = _correlation_id(request)
-    response.headers["X-Request-ID"] = correlation_id
+LLM_UNAVAILABLE_MESSAGE = "The AI provider is temporarily unavailable. Please try again shortly."
+INTERNAL_ERROR_MESSAGE = "Something went wrong while answering. Please try again."
 
-    if user.account_id is None:
-        return ChatResponse(
-            answer=NO_ACCOUNT_ANSWER,
-            status="no_data",
-            as_of=as_of,
-            correlation_id=correlation_id,
-        )
 
+def _precheck(user: User, llm: LLMClient | None, correlation_id: str) -> None:
     if llm is None:
         raise _error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -92,6 +78,20 @@ async def chat(
             correlation_id,
         )
 
+
+async def _answer(
+    *,
+    data: ChatRequest,
+    user: User,
+    db: AsyncSession,
+    llm: LLMClient,
+    embedder: EmbeddingClient,
+    as_of: date,
+    correlation_id: str,
+    events: ChatEventSink | None = None,
+) -> ChatResponse:
+    """Run the orchestrator for one question. ``LLMError`` and other failures propagate."""
+    assert user.account_id is not None
     as_of = await business_as_of(db, user.account_id, as_of, settings.DEMO_AS_OF_DATE)
     service = BusinessDataService(db, user.account_id, as_of)
     document_service = DocumentRetrievalService(
@@ -101,43 +101,25 @@ async def chat(
         max_cosine_distance=settings.RAG_MAX_COSINE_DISTANCE,
     )
     started = time.perf_counter()
-    try:
-        outcome = await get_chat_runner(settings.ORCHESTRATOR)(
-            llm=llm,
-            service=service,
-            document_service=document_service,
-            message=data.message,
-            as_of=as_of,
-            max_iterations=settings.LLM_MAX_TOOL_ITERATIONS,
-            max_tool_calls=settings.LLM_MAX_TOOL_CALLS,
-            max_input_tokens=settings.LLM_MAX_INPUT_TOKENS_PER_REQUEST,
-        )
-    except LLMError as exc:
-        logger.warning(
-            "chat.llm_error code=%s correlation_id=%s",
-            exc.code,
-            correlation_id,
-            extra={"correlation_id": correlation_id, "error_code": exc.code},
-        )
-        raise _error(
-            status.HTTP_502_BAD_GATEWAY,
-            "llm_unavailable",
-            "The AI provider is temporarily unavailable. Please try again shortly.",
-            correlation_id,
-        ) from exc
-    except Exception as exc:
-        logger.exception("chat.internal_error", extra={"correlation_id": correlation_id})
-        raise _error(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "internal_error",
-            "Something went wrong while answering. Please try again.",
-            correlation_id,
-        ) from exc
+    outcome = await get_chat_runner(settings.ORCHESTRATOR)(
+        llm=llm,
+        service=service,
+        document_service=document_service,
+        message=data.message,
+        as_of=as_of,
+        max_iterations=settings.LLM_MAX_TOOL_ITERATIONS,
+        max_tool_calls=settings.LLM_MAX_TOOL_CALLS,
+        max_input_tokens=settings.LLM_MAX_INPUT_TOKENS_PER_REQUEST,
+        history=[turn.model_dump() for turn in data.history],
+        events=events,
+    )
 
     latency_ms = round((time.perf_counter() - started) * 1000)
     embedding_tokens = document_service.embedding_tokens_used
     embedding_cost = embedding_cost_usd(embedder.model, embedding_tokens) or 0.0
-    estimated_cost = round(outcome.llm_cost_usd + embedding_cost, 6)
+    estimated_cost = (
+        round(outcome.llm_cost_usd + embedding_cost, 6) if outcome.cost_complete else None
+    )
     answered_model = outcome.model or llm.model
 
     # Telemetry only: no message text, tool results or answer content is logged.
@@ -150,6 +132,8 @@ async def chat(
             "status": outcome.status,
             "tools": [t.name for t in outcome.tool_calls],
             "citations_count": len(outcome.citations),
+            "history_messages": len(data.history),
+            "streamed": events is not None,
             "latency_ms": latency_ms,
             "input_tokens": outcome.input_tokens,
             "output_tokens": outcome.output_tokens,
@@ -187,3 +171,156 @@ async def chat(
         ),
         correlation_id=correlation_id,
     )
+
+
+def _no_account_response(as_of: date, correlation_id: str) -> ChatResponse:
+    return ChatResponse(
+        answer=NO_ACCOUNT_ANSWER,
+        status="no_data",
+        as_of=as_of,
+        correlation_id=correlation_id,
+    )
+
+
+@router.post("", response_model=ChatResponse, dependencies=[Depends(validate_csrf)])
+@limiter.limit(settings.CHAT_RATE_LIMIT)
+async def chat(
+    request: Request,
+    response: Response,
+    data: ChatRequest,
+    user: User = Depends(require_verified_user),
+    db: AsyncSession = Depends(get_read_only_db_session),
+    llm: LLMClient | None = Depends(get_llm_client),
+    embedder: EmbeddingClient = Depends(get_embedding_client),
+    as_of: date = Depends(get_as_of_date),
+) -> ChatResponse:
+    """Answer a business question using only approved, account-scoped read-only tools."""
+    correlation_id = _correlation_id(request)
+    response.headers["X-Request-ID"] = correlation_id
+
+    if user.account_id is None:
+        return _no_account_response(as_of, correlation_id)
+    _precheck(user, llm, correlation_id)
+    assert llm is not None
+
+    try:
+        return await _answer(
+            data=data,
+            user=user,
+            db=db,
+            llm=llm,
+            embedder=embedder,
+            as_of=as_of,
+            correlation_id=correlation_id,
+        )
+    except LLMError as exc:
+        logger.warning(
+            "chat.llm_error code=%s correlation_id=%s",
+            exc.code,
+            correlation_id,
+            extra={"correlation_id": correlation_id, "error_code": exc.code},
+        )
+        raise _error(
+            status.HTTP_502_BAD_GATEWAY, "llm_unavailable", LLM_UNAVAILABLE_MESSAGE, correlation_id
+        ) from exc
+    except Exception as exc:
+        logger.exception("chat.internal_error", extra={"correlation_id": correlation_id})
+        raise _error(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "internal_error",
+            INTERNAL_ERROR_MESSAGE,
+            correlation_id,
+        ) from exc
+
+
+def _sse(event: ChatEvent) -> bytes:
+    return f"data: {json.dumps(event, separators=(',', ':'), default=str)}\n\n".encode()
+
+
+@router.post("/stream", dependencies=[Depends(validate_csrf)])
+@limiter.limit(settings.CHAT_RATE_LIMIT)
+async def chat_stream(
+    request: Request,
+    data: ChatRequest,
+    user: User = Depends(require_verified_user),
+    db: AsyncSession = Depends(get_read_only_db_session),
+    llm: LLMClient | None = Depends(get_llm_client),
+    embedder: EmbeddingClient = Depends(get_embedding_client),
+    as_of: date = Depends(get_as_of_date),
+) -> Response:
+    """Same answer as ``POST /chat``, sent as Server-Sent Events while it is produced.
+
+    Events (one JSON object per ``data:`` line): ``step`` (a lookup started), ``delta``
+    (answer text, only once it cannot be withheld), ``reset`` (discard streamed text),
+    ``final`` (the verified ``ChatResponse``; replaces anything streamed) and ``error``.
+    Problems found before answering (auth, CSRF, no provider) are ordinary JSON errors.
+    """
+    correlation_id = _correlation_id(request)
+    headers = {
+        "X-Request-ID": correlation_id,
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+    }
+    if user.account_id is None:
+        final = _no_account_response(as_of, correlation_id)
+
+        async def no_account() -> AsyncIterator[bytes]:
+            yield _sse({"type": "final", "response": final.model_dump(mode="json")})
+
+        return StreamingResponse(no_account(), media_type="text/event-stream", headers=headers)
+    _precheck(user, llm, correlation_id)
+    assert llm is not None
+
+    queue: asyncio.Queue[ChatEvent | None] = asyncio.Queue()
+
+    async def produce() -> None:
+        try:
+            result = await _answer(
+                data=data,
+                user=user,
+                db=db,
+                llm=llm,
+                embedder=embedder,
+                as_of=as_of,
+                correlation_id=correlation_id,
+                events=queue.put,
+            )
+            await queue.put({"type": "final", "response": result.model_dump(mode="json")})
+        except LLMError as exc:
+            logger.warning(
+                "chat.llm_error code=%s correlation_id=%s",
+                exc.code,
+                correlation_id,
+                extra={"correlation_id": correlation_id, "error_code": exc.code},
+            )
+            await queue.put(
+                {
+                    "type": "error",
+                    "code": "llm_unavailable",
+                    "message": LLM_UNAVAILABLE_MESSAGE,
+                    "correlation_id": correlation_id,
+                }
+            )
+        except Exception:
+            logger.exception("chat.internal_error", extra={"correlation_id": correlation_id})
+            await queue.put(
+                {
+                    "type": "error",
+                    "code": "internal_error",
+                    "message": INTERNAL_ERROR_MESSAGE,
+                    "correlation_id": correlation_id,
+                }
+            )
+        finally:
+            await queue.put(None)
+
+    async def events() -> AsyncIterator[bytes]:
+        task = asyncio.create_task(produce())
+        try:
+            while (event := await queue.get()) is not None:
+                yield _sse(event)
+        finally:
+            # The client went away (Stop, closed tab): stop calling the model.
+            task.cancel()
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=headers)

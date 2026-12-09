@@ -36,19 +36,20 @@ function isCsrfRejection(status: number, detail: unknown): boolean {
 }
 
 /**
- * Fetch JSON from our API with cookies, the CSRF header on state-changing requests, and a
- * marker header that cross-site forms cannot send.
+ * Call our API with cookies, the CSRF header on state-changing requests, and a marker header
+ * that cross-site forms cannot send. Returns the response unread when it is OK, so callers
+ * can stream it; otherwise throws an ApiError.
  *
  * If the server rejects the CSRF token (e.g. a tab left open across a deploy, or a cookie
  * from an older session), GET /auth/me re-issues it and the request is retried once.
  */
-export async function apiRequest<T>(
+export async function apiFetch(
   endpoint: string,
   options: RequestInit = {},
   retryOnCsrf = true,
-): Promise<T> {
+): Promise<Response> {
   const headers = new Headers(options.headers || {})
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   // Marks the request as coming from our script. A cross-site HTML form cannot set it, and
   // the backend requires it on body-less sign-in endpoints such as demo-login.
   headers.set('X-Requested-With', 'XMLHttpRequest')
@@ -70,6 +71,7 @@ export async function apiRequest<T>(
     headers,
     credentials: 'include',
   })
+  if (response.ok) return response
 
   let data: unknown
   const contentType = response.headers.get('content-type')
@@ -77,45 +79,55 @@ export async function apiRequest<T>(
     data = await response.json()
   }
 
-  if (!response.ok) {
-    let errorMessage = `Request failed with status ${response.status}`
-    let detail: unknown = undefined
-    if (data && typeof data === 'object' && 'detail' in data) {
-      detail = (data as { detail: unknown }).detail
-      if (typeof detail === 'string') {
-        errorMessage = detail
-      } else if (
-        typeof detail === 'object' &&
-        detail !== null &&
-        'message' in detail &&
-        typeof (detail as { message: unknown }).message === 'string'
-      ) {
-        errorMessage = (detail as { message: string }).message
-      } else if (typeof detail === 'object' && detail !== null) {
-        errorMessage = JSON.stringify(detail)
-      } else {
-        errorMessage = String(detail)
-      }
-    }
-    if (
-      retryOnCsrf &&
-      UNSAFE_METHODS.includes(method) &&
-      isCsrfRejection(response.status, detail)
+  let errorMessage = `Request failed with status ${response.status}`
+  let detail: unknown = undefined
+  if (data && typeof data === 'object' && 'detail' in data) {
+    detail = (data as { detail: unknown }).detail
+    if (typeof detail === 'string') {
+      errorMessage = detail
+    } else if (
+      typeof detail === 'object' &&
+      detail !== null &&
+      'message' in detail &&
+      typeof (detail as { message: unknown }).message === 'string'
     ) {
-      const refreshed = await fetch('/api/v1/auth/me', {
-        headers: {
-          Accept: 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        credentials: 'include',
-        signal: options.signal,
-      })
-      if (refreshed.ok) return apiRequest<T>(endpoint, options, false)
+      errorMessage = (detail as { message: string }).message
+    } else if (typeof detail === 'object' && detail !== null) {
+      errorMessage = JSON.stringify(detail)
+    } else {
+      errorMessage = String(detail)
     }
-    throw new ApiError(errorMessage, response.status, detail)
   }
+  if (
+    retryOnCsrf &&
+    UNSAFE_METHODS.includes(method) &&
+    isCsrfRejection(response.status, detail)
+  ) {
+    const refreshed = await fetch('/api/v1/auth/me', {
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      credentials: 'include',
+      signal: options.signal,
+    })
+    if (refreshed.ok) return apiFetch(endpoint, options, false)
+  }
+  throw new ApiError(errorMessage, response.status, detail)
+}
 
-  return data as T
+/** `apiFetch` for JSON endpoints: resolves to the parsed body (undefined when not JSON). */
+export async function apiRequest<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  retryOnCsrf = true,
+): Promise<T> {
+  const response = await apiFetch(endpoint, options, retryOnCsrf)
+  const contentType = response.headers.get('content-type')
+  if (contentType && contentType.includes('application/json')) {
+    return (await response.json()) as T
+  }
+  return undefined as T
 }
 
 export const authApi = {

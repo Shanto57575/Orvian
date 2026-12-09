@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
-import { AnswerMeta } from './chat/AnswerMeta'
+import { AnswerDetails } from './chat/AnswerDetails'
 import { ServerStatusBanner } from './ServerStatusBanner'
 import { TryDemoButton } from './auth/TryDemoButton'
 import { ApiError } from '../api/auth'
@@ -50,13 +50,15 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('AnswerMeta', () => {
-  it('shows provider, model, latency, cost and tokens', () => {
+describe('AnswerDetails', () => {
+  it('keeps model, speed, cost and request ID behind a closed Details toggle', () => {
     render(
-      <AnswerMeta
+      <AnswerDetails
+        asOf="2026-12-09"
+        correlationId="abc123def456"
         usage={{
           provider: 'groq',
-          model: 'llama-3.3-70b-versatile',
+          model: 'openai/gpt-oss-120b',
           input_tokens: 1200,
           output_tokens: 80,
           latency_ms: 2350,
@@ -64,10 +66,29 @@ describe('AnswerMeta', () => {
         }}
       />,
     )
-    expect(screen.getByText(/Groq/)).toBeInTheDocument()
-    expect(screen.getByText('llama-3.3-70b-versatile')).toBeInTheDocument()
+    const details = screen.getByText('Details').closest('details')
+    expect(details).not.toHaveAttribute('open')
+    expect(screen.getByText('Groq (openai/gpt-oss-120b)')).toBeInTheDocument()
     expect(screen.getByText('2.4 s')).toBeInTheDocument()
-    expect(screen.getByText('$0.0008 est.')).toBeInTheDocument()
+    expect(screen.getByText('$0.0008 at paid-plan prices')).toBeInTheDocument()
+    expect(screen.getByText('Dec 9, 2026')).toBeInTheDocument()
+    expect(screen.getByText('abc123def456')).toBeInTheDocument()
+  })
+
+  it('says the cost is unknown instead of showing $0', () => {
+    render(
+      <AnswerDetails
+        usage={{
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          input_tokens: 10,
+          output_tokens: 5,
+          estimated_cost_usd: null,
+        }}
+      />,
+    )
+    expect(screen.getByText('Not available for this model')).toBeInTheDocument()
+    expect(screen.queryByText(/\$0/)).not.toBeInTheDocument()
   })
 
   it('formats small values', () => {

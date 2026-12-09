@@ -7,7 +7,7 @@ Orvian provides an AI Operations Analyst combining structured financial records 
 - Five fictional company policy documents (~20 chunks) stored in Neon PostgreSQL with `pgvector` embeddings (`text-embedding-3-small`, 1536 dimensions).
 - Strongly typed, read-only business and document retrieval services.
 - Six strictly defined AI tools (5 SQL business tools + 1 policy RAG tool) with Pydantic validation and zero arbitrary SQL.
-- A protected `/api/v1/chat` endpoint orchestrating OpenAI `gpt-4o-mini` with bounded tool execution, verified citations, and safe fallbacks.
+- A protected `/api/v1/chat` endpoint (and its streaming twin `/api/v1/chat/stream`) orchestrating the configured LLM providers with bounded tool execution, verified citations, and safe fallbacks.
 
 ## Architecture
 
@@ -35,6 +35,38 @@ User -> /api/v1/chat (FastAPI)
                         - Strips unverified citation tags
                         - Blocks ungrounded monetary or record claims
 ```
+
+## Chat API: streaming, conversation memory, cost
+
+Both endpoints take the same body and return the same verified `ChatResponse`; the web app
+uses the streaming one.
+
+- `POST /api/v1/chat`: one JSON response once the answer is complete.
+- `POST /api/v1/chat/stream`: Server-Sent Events, one JSON object per `data:` line.
+  - `{"type":"step","tool":"list_unpaid_invoices"}` when a lookup starts.
+  - `{"type":"delta","text":"..."}` answer text as the model writes it. Text is streamed
+    only after a database tool has returned data this turn, so the grounding check cannot
+    later reject it; citation tags that were not retrieved this turn are removed as they
+    stream, and grouped tags (`[DOC-A#C01, DOC-A#C03]`) are split into one tag per ID.
+  - `{"type":"reset"}` discard the streamed text: it was a preamble before more lookups.
+  - `{"type":"final","response":{...ChatResponse}}` the verified answer, which replaces
+    everything streamed. Always the last event unless an error occurs.
+  - `{"type":"error","code":"...","message":"...","correlation_id":"..."}`.
+  - Auth, CSRF and rate limits are the same as `/api/v1/chat`. The work stops when the
+    client disconnects. All three providers (Gemini, Groq, OpenAI) stream with tools
+    bound; fallback to the next provider happens only before any text was sent.
+- `history` (optional): up to 20 earlier `{role: "user"|"assistant", content}` turns, each
+  at most 8,000 characters. The server uses only the last 6, trimmed to 1,500 characters
+  each, so follow-ups such as "give me a short summary" have context. History is context,
+  not a data source: the prompt requires tools to be called again for every figure, and
+  the grounding check ignores figures that appear only in history.
+- `usage.estimated_cost_usd` is `null` when the model has no entry in
+  `app/ai/pricing.py`; the UI shows "Not available for this model" instead of `$0`.
+
+The answer card shows the answer as Markdown (no raw HTML, no images), numbered citation
+markers that open the cited policy excerpt, a plain-language "Based on" list built from
+the tool results (period, totals, the invoices behind them), and a closed "Details"
+section with model, response time, tokens, cost and request ID.
 
 ## Data Model
 
