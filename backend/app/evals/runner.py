@@ -24,7 +24,7 @@ from datetime import date
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import EmbeddingClient
-from app.ai.llm import ChatMessage, LLMClient, LLMResponse
+from app.ai.llm import ChatMessage, LLMClient, LLMResponse, TextSink
 from app.ai.pricing import embedding_cost_usd
 from app.ai.runners import OrchestratorName, get_chat_runner
 from app.ai.tools import ToolSpec
@@ -81,7 +81,10 @@ class ScriptedEvalLLMClient:
         return self._model
 
     async def complete(
-        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        on_text: TextSink | None = None,
     ) -> LLMResponse:
         if not self._responses:
             raise RuntimeError("ScriptedEvalLLMClient exhausted all responses.")

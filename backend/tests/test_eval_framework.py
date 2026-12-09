@@ -47,7 +47,7 @@ async def test_run_full_deterministic_evaluation_suite(db_session: AsyncSession)
 
 from collections.abc import Sequence  # noqa: E402
 
-from app.ai.llm import ChatMessage, LLMResponse  # noqa: E402
+from app.ai.llm import ChatMessage, LLMResponse, TextSink  # noqa: E402
 from app.ai.tools import ToolSpec  # noqa: E402
 from app.evals.cases import EvalCase  # noqa: E402
 from app.evals.report import render_markdown  # noqa: E402
@@ -127,7 +127,10 @@ class _AlwaysRefuses:
         return "fake-live"
 
     async def complete(
-        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        on_text: TextSink | None = None,
     ) -> LLMResponse:
         return LLMResponse(
             content="I can't verify that from the available data.",

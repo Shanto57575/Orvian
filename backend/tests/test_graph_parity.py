@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import DeterministicEmbeddingClient
 from app.ai.graph import chat_graph_mermaid, run_chat_graph
-from app.ai.llm import ChatMessage, LLMError, LLMResponse, ToolCallRequest
+from app.ai.llm import ChatMessage, LLMError, LLMResponse, TextSink, ToolCallRequest
 from app.ai.orchestrator import (
     EMPTY_ANSWER,
     LIMIT_REACHED_ANSWER,
@@ -35,7 +35,10 @@ class Scripted:
         return "scripted"
 
     async def complete(
-        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        on_text: TextSink | None = None,
     ) -> LLMResponse:
         self.calls += 1
         item = self._responses.pop(0)

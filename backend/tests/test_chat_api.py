@@ -7,7 +7,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.llm import ChatMessage, LLMError, LLMResponse, ToolCallRequest
+from app.ai.llm import ChatMessage, LLMError, LLMResponse, TextSink, ToolCallRequest
 from app.ai.orchestrator import LIMIT_REACHED_ANSWER, NO_ACCOUNT_ANSWER, UNGROUNDED_ANSWER
 from app.ai.tools import ToolSpec
 from app.api.v1.chat import get_as_of_date, get_llm_client
@@ -32,12 +32,19 @@ class ScriptedLLMClient:
         return self._model
 
     async def complete(
-        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        on_text: TextSink | None = None,
     ) -> LLMResponse:
         self.recorded_messages.append(messages)
         if not self._responses:
             raise RuntimeError("No more scripted responses.")
         resp = self._responses.pop(0)
+        if on_text is not None and resp.content:
+            midpoint = len(resp.content) // 2
+            await on_text(resp.content[:midpoint])
+            await on_text(resp.content[midpoint:])
         return resp
 
 
@@ -269,7 +276,10 @@ class FailingLLMClient:
         return "failing-model"
 
     async def complete(
-        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        on_text: TextSink | None = None,
     ) -> LLMResponse:
         raise LLMError("rate_limited")
 

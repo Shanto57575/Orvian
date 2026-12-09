@@ -346,3 +346,34 @@ async def test_missing_embedding_key_disables_search_instead_of_falling_back() -
 def test_deterministic_embedder_only_when_explicitly_configured() -> None:
     settings = Settings(EMBEDDING_PROVIDER="deterministic", OPENAI_API_KEY="o")
     assert isinstance(build_embedding_client(settings), DeterministicEmbeddingClient)
+
+
+async def test_streaming_falls_back_before_any_text_and_streams_the_answer() -> None:
+    gemini = FakeChatModel(script=[FakeHTTPError(503)])
+    groq = FakeChatModel(script=[_answer("Streamed from Groq.")])
+    received: list[str] = []
+
+    async def on_text(text: str) -> None:
+        received.append(text)
+
+    response = await _client(("gemini", gemini), ("groq", groq)).complete(
+        MESSAGES, [], on_text=on_text
+    )
+
+    assert "".join(received) == "Streamed from Groq."
+    assert response.content == "Streamed from Groq."
+    assert response.provider == "groq"
+    assert (response.input_tokens, response.output_tokens) == (100, 20)
+
+
+async def test_streaming_reports_a_bad_request_without_fallback() -> None:
+    gemini = FakeChatModel(script=[FakeHTTPError(400)])
+    groq = FakeChatModel(script=[_answer()])
+
+    async def on_text(text: str) -> None:
+        return None
+
+    with pytest.raises(LLMError) as err:
+        await _client(("gemini", gemini), ("groq", groq)).complete(MESSAGES, [], on_text=on_text)
+    assert err.value.code == "provider_error"
+    assert groq.calls == 0

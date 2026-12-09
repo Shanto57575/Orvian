@@ -6,10 +6,25 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class ChatHistoryTurn(BaseModel):
+    """One earlier message, sent back by the client so follow-up questions have context.
+
+    Client-supplied, so it is untrusted: it is used only as conversation context. Figures in
+    an answer must still come from tools in the current turn.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=8000)
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     message: str = Field(min_length=1, max_length=2000)
+    # Earlier turns, oldest first. The server keeps only the most recent few.
+    history: list[ChatHistoryTurn] = Field(default_factory=list, max_length=20)
 
 
 class ToolCallTrace(BaseModel):
@@ -41,7 +56,8 @@ class ChatUsage(BaseModel):
     embedding_tokens: int = 0
     latency_ms: int = 0
     # Paid-plan list-price estimate (chat + embeddings), even when a free tier answered.
-    estimated_cost_usd: float = 0.0
+    # None when a model that answered has no known price.
+    estimated_cost_usd: float | None = 0.0
 
 
 class ChatResponse(BaseModel):

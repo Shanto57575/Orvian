@@ -6,13 +6,17 @@ chain). Messages use the widely adopted chat format: ``system`` / ``user`` / ``a
 (with optional ``tool_calls``) / ``tool``.
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from app.ai.tools import ToolSpec
 
 ChatMessage = dict[str, Any]
+
+# Receives answer text as the model produces it (streaming). Only the orchestrator's stream
+# gate passes one, and only when the text cannot later be withheld by the grounding check.
+TextSink = Callable[[str], Awaitable[None]]
 
 
 class LLMError(Exception):
@@ -49,5 +53,8 @@ class LLMClient(Protocol):
     def model(self) -> str: ...
 
     async def complete(
-        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        on_text: TextSink | None = None,
     ) -> LLMResponse: ...

@@ -1,28 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  AlertCircle,
   ArrowUp,
-  CheckCircle2,
-  CircleStop,
-  Database,
   KeyRound,
   LogIn,
   MessageSquareText,
   RotateCcw,
-  ShieldAlert,
   ShieldCheck,
   Square,
 } from 'lucide-react'
 import { chatApi, ChatApiError } from '../../api/chat'
 import { useAuth } from '../../context/useAuth'
 import { cn } from '../../lib/utils'
-import type { ChatMessageItem } from '../../types/chat'
+import type { ChatHistoryTurn, ChatMessageItem } from '../../types/chat'
 import { TryDemoButton } from '../auth/TryDemoButton'
 import { Button } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
-import { AnswerMeta } from './AnswerMeta'
-import { CitationList } from './CitationList'
-import { ToolTraceCard } from './ToolTraceCard'
+import {
+  AssistantMessage,
+  LiveAnswer,
+  type LiveAnswerState,
+} from './AssistantMessage'
 
 const SUGGESTED_QUESTIONS = [
   'What was invoiced revenue and collected cash in September 2026?',
@@ -44,77 +41,34 @@ function newId(offset = 0): string {
     : String(Date.now() + offset)
 }
 
+// Earlier exchanges sent with a question so follow-ups ("summarize that") have context.
+// The server keeps only the most recent few and trims long answers further.
+const HISTORY_MESSAGES = 6
+const HISTORY_CHARS = 4000
+
+function recentHistory(messages: ChatMessageItem[]): ChatHistoryTurn[] {
+  const turns: ChatHistoryTurn[] = []
+  messages.forEach((msg, index) => {
+    const answer = messages[index + 1]
+    const answered =
+      msg.role === 'user' &&
+      answer?.role === 'assistant' &&
+      answer.status !== 'error' &&
+      answer.status !== 'stopped'
+    if (!answered) return
+    turns.push(
+      { role: 'user', content: msg.content.slice(0, HISTORY_CHARS) },
+      { role: 'assistant', content: answer.content.slice(0, HISTORY_CHARS) },
+    )
+  })
+  return turns.slice(-HISTORY_MESSAGES)
+}
+
 function nowLabel(): string {
   return new Date().toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
   })
-}
-
-const BADGE =
-  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold'
-
-function StatusBadge({ status }: { status?: ChatMessageItem['status'] }) {
-  switch (status) {
-    case 'ok':
-      return (
-        <span
-          className={cn(
-            BADGE,
-            'border-emerald-200 bg-emerald-50 text-emerald-800',
-          )}
-        >
-          <CheckCircle2 className="h-3 w-3" aria-hidden />
-          Grounded answer
-        </span>
-      )
-    case 'no_data':
-      return (
-        <span className={cn(BADGE, 'border-line-strong bg-sand text-ink-soft')}>
-          <Database className="h-3 w-3" aria-hidden />
-          No data
-        </span>
-      )
-    case 'limit_reached':
-      return (
-        <span
-          className={cn(BADGE, 'border-amber-200 bg-amber-50 text-amber-800')}
-        >
-          <AlertCircle className="h-3 w-3" aria-hidden />
-          Stopped at lookup limit
-        </span>
-      )
-    case 'ungrounded':
-      return (
-        <span
-          className={cn(
-            BADGE,
-            'border-violet-200 bg-violet-50 text-violet-800',
-          )}
-        >
-          <ShieldAlert className="h-3 w-3" aria-hidden />
-          Abstained: unsupported
-        </span>
-      )
-    case 'error':
-      return (
-        <span className={cn(BADGE, 'border-rose-200 bg-rose-50 text-rose-800')}>
-          <AlertCircle className="h-3 w-3" aria-hidden />
-          Error
-        </span>
-      )
-    case 'stopped':
-      return (
-        <span
-          className={cn(BADGE, 'border-line-strong bg-sand text-ink-muted')}
-        >
-          <CircleStop className="h-3 w-3" aria-hidden />
-          Stopped
-        </span>
-      )
-    default:
-      return null
-  }
 }
 
 export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
@@ -128,6 +82,7 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
   const [messages, setMessages] = useState<ChatMessageItem[]>([])
   const [inputValue, setInputValue] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [live, setLive] = useState<LiveAnswerState | null>(null)
 
   const conversationRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -168,9 +123,21 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
     setInputValue('')
     setIsLoading(true)
 
+    const history = recentHistory(messages)
+    setLive({ steps: [], text: '' })
+
     try {
-      const response = await chatApi.sendMessage(
-        { message: textToSend },
+      const response = await chatApi.streamMessage(
+        { message: textToSend, history },
+        {
+          onStep: (tool) =>
+            setLive(
+              (prev) => prev && { ...prev, steps: [...prev.steps, tool] },
+            ),
+          onDelta: (text) =>
+            setLive((prev) => prev && { ...prev, text: prev.text + text }),
+          onReset: () => setLive((prev) => prev && { ...prev, text: '' }),
+        },
         controller.signal,
       )
       setMessages((prev) => [
@@ -212,6 +179,7 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
       ])
     } finally {
       if (abortRef.current === controller) abortRef.current = null
+      setLive(null)
       setIsLoading(false)
       requestAnimationFrame(() =>
         textareaRef.current?.focus({ preventScroll: true }),
@@ -389,81 +357,11 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
               </div>
             </div>
           ) : (
-            <article
-              key={msg.id}
-              className={cn(
-                'space-y-3 rounded-2xl border p-4',
-                msg.status === 'error'
-                  ? 'border-rose-200 bg-rose-50/60'
-                  : msg.status === 'stopped'
-                    ? 'border-dashed border-line-strong bg-canvas'
-                    : 'border-line bg-surface',
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <StatusBadge status={msg.status} />
-                <span className="text-[11px] text-ink-faint tabular-nums">
-                  {msg.timestamp}
-                </span>
-              </div>
-
-              <div
-                className={cn(
-                  'text-sm leading-relaxed break-words whitespace-pre-wrap',
-                  msg.status === 'error'
-                    ? 'text-rose-900'
-                    : msg.status === 'stopped'
-                      ? 'text-ink-muted'
-                      : 'text-ink',
-                )}
-              >
-                {msg.content}
-              </div>
-
-              {msg.status === 'error' && msg.correlation_id && (
-                <p className="font-mono text-[11px] text-rose-700">
-                  Request ID: {msg.correlation_id}
-                </p>
-              )}
-
-              {msg.citations && msg.citations.length > 0 && (
-                <CitationList citations={msg.citations} />
-              )}
-
-              {msg.tool_calls && msg.tool_calls.length > 0 && (
-                <details className="group border-t border-line pt-2.5">
-                  <summary className="cursor-pointer text-xs font-semibold text-ink-muted select-none hover:text-ink">
-                    Tool calls ({msg.tool_calls.length})
-                  </summary>
-                  <div className="mt-2 space-y-1.5">
-                    {msg.tool_calls.map((trace, idx) => (
-                      <ToolTraceCard
-                        key={`${trace.name}-${idx}`}
-                        trace={trace}
-                      />
-                    ))}
-                  </div>
-                </details>
-              )}
-
-              {msg.usage && (
-                <div className="border-t border-line pt-2.5">
-                  <AnswerMeta usage={msg.usage} />
-                </div>
-              )}
-            </article>
+            <AssistantMessage key={msg.id} message={msg} />
           ),
         )}
 
-        {isLoading && (
-          <div
-            role="status"
-            className="flex w-fit items-center gap-2.5 rounded-2xl border border-line bg-canvas px-4 py-3 text-[13px] text-ink-muted"
-          >
-            <Spinner className="text-brand-600" />
-            <span>Looking up the data and policies…</span>
-          </div>
-        )}
+        {live && <LiveAnswer live={live} />}
       </div>
 
       {/* Composer */}

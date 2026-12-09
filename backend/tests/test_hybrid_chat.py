@@ -8,7 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import DeterministicEmbeddingClient
-from app.ai.llm import ChatMessage, LLMResponse, ToolCallRequest
+from app.ai.llm import ChatMessage, LLMResponse, TextSink, ToolCallRequest
 from app.ai.tools import ToolSpec
 from app.api.v1.chat import get_as_of_date, get_embedding_client, get_llm_client
 from app.auth.security import csrf_token_for_session
@@ -30,7 +30,10 @@ class ScriptedHybridLLM:
         return "test-hybrid-mock"
 
     async def complete(
-        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        on_text: TextSink | None = None,
     ) -> LLMResponse:
         self.recorded_messages.append(messages)
         if not self._responses:
