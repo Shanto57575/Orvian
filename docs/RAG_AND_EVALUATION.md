@@ -6,11 +6,15 @@ Orvian includes five synthetic policy documents for **Brightline Supply Co.** de
 
 | `doc_key` | Filename | Category | Version | Key Thresholds & Rules |
 |---|---|---|---|---|
-| `DOC-PAY-TERMS` | `01_payment_terms_policy.md` | `payment_terms` | `v2.1` | `smb`: Net 30; `mid_market`: Net 30; `enterprise`: Net 45; 5-day grace period; 1.5%/mo late fee after 15 days overdue; paper `check` cap `10,000.00 USD`; `enterprise` must use `ach` or `bank_transfer`; crypto/cash prohibited. |
-| `DOC-COLLECTIONS` | `02_collections_and_escalation_sop.md` | `collections` | `v1.4` | Aging buckets mapped to escalation tiers: Tier 1 (`1-30` days), Tier 2 (`31-60` days, Soft Credit Hold at Day 31), Tier 3 (`61-90` days, Hard Shipment Hold at Day 61 + demand notice $\ge$ `5,000.00 USD`), Tier 4 (`90+` days, external collections $\ge$ `10,000.00 USD`, small-balance write-off review `< 1,000.00 USD`). |
-| `DOC-REFUNDS` | `03_refunds_and_disputes_policy.md` | `refunds` | `v1.2` | 15-day billing dispute window from `issue_date`; 30-day defective goods RMA window (15% restocking fee for discretionary returns); cash refund eligibility $\ge$ `500.00 USD`; approval matrix: AR Manager ($\le$ `2,500.00 USD`), Controller/VP Finance (`2,500.01`–`25,000.00 USD`), CFO ($>$ `25,000.00 USD`). |
-| `DOC-CREDIT` | `04_credit_risk_and_limits_policy.md` | `credit_policy` | `v2.0` | Aggregate open credit limits: `smb` = `15,000.00 USD`, `mid_market` = `50,000.00 USD`, `enterprise` = `200,000.00 USD`; automatic credit suspension if `outstanding > 100%` of limit, `overdue_outstanding > 50%` of limit, or any single open invoice is $> 60$ days overdue. |
-| `DOC-OPS-SOP` | `05_ar_operating_procedures.md` | `operating_procedures` | `v1.3` | Integer cent accounting; 8.0% standard sales tax; payment posting SLAs (24h ACH/wire/card, 3 business days check); void eligibility (`paid == 0.00 USD`, within 30 days of `issue_date`, Controller sign-off). |
+| `DOC-PAY-TERMS` | `01_payment_terms_policy.md` | `payment_terms` | `v2.2` | `smb`: Net 30; `mid_market`: Net 30; `enterprise`: Net 45; 5-day grace period; 1.5%/mo late fee after 15 days overdue; paper `check` cap `10,000.00 USD`; `enterprise` must use `ach` or `bank_transfer`; crypto/cash prohibited. |
+| `DOC-COLLECTIONS` | `02_collections_and_escalation_sop.md` | `collections` | `v1.5` | Aging buckets mapped to escalation tiers: Tier 1 (`1-30` days), Tier 2 (`31-60` days, Soft Credit Hold at Day 31), Tier 3 (`61-90` days, Hard Shipment Hold at Day 61 + demand notice $\ge$ `5,000.00 USD`), Tier 4 (`90+` days, external collections $\ge$ `10,000.00 USD`, small-balance write-off review `< 1,000.00 USD`). |
+| `DOC-REFUNDS` | `03_refunds_and_disputes_policy.md` | `refunds` | `v1.3` | 15-day billing dispute window from `issue_date`; 30-day defective goods RMA window (15% restocking fee for discretionary returns); cash refund eligibility $\ge$ `500.00 USD`; approval matrix: AR Manager ($\le$ `2,500.00 USD`), Controller/VP Finance (`2,500.01`–`25,000.00 USD`), CFO ($>$ `25,000.00 USD`). |
+| `DOC-CREDIT` | `04_credit_risk_and_limits_policy.md` | `credit_policy` | `v2.1` | Aggregate open credit limits: `smb` = `15,000.00 USD`, `mid_market` = `50,000.00 USD`, `enterprise` = `200,000.00 USD`; automatic credit suspension if `outstanding > 100%` of limit, `overdue_outstanding > 50%` of limit, or any single open invoice is $> 60$ days overdue. |
+| `DOC-OPS-SOP` | `05_ar_operating_procedures.md` | `operating_procedures` | `v1.4` | Integer cent accounting; 8.0% standard sales tax; payment posting SLAs (24h ACH/wire/card, 3 business days check); void eligibility (`paid == 0.00 USD`, within 30 days of `issue_date`, Controller sign-off). |
+
+The documents are written as plain business prose (owner, scope, rules), not field names. Every amount and
+threshold is written exactly as in the table above, and the section layout is fixed, so citation IDs
+(`DOC-REFUNDS#C04`) stay stable; `tests/test_document_ingestion.py` checks both.
 
 ---
 

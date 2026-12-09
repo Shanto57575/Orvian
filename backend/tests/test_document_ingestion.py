@@ -100,3 +100,21 @@ async def test_ingest_policy_documents_is_idempotent(db_session: AsyncSession) -
     ).scalar_one()
     assert doc_count == 5
     assert chunk_count == first.chunks_written
+
+
+def test_policy_corpus_is_plain_prose_with_stable_chunks() -> None:
+    """Policies read as business documents (no code markup), and citation IDs stay stable."""
+    corpus = load_policy_corpus(DEFAULT_POLICIES_DIR)
+    chunk_counts = {doc.doc_key: len(doc.chunks) for doc in corpus}
+    assert chunk_counts == {
+        "DOC-PAY-TERMS": 4,
+        "DOC-COLLECTIONS": 4,
+        "DOC-REFUNDS": 4,
+        "DOC-CREDIT": 3,
+        "DOC-OPS-SOP": 3,
+    }
+    for doc in corpus:
+        for chunk in doc.chunks:
+            assert "`" not in chunk.content, chunk.chunk_id
+            assert "days_overdue" not in chunk.content, chunk.chunk_id
+            assert chunk.section_title.startswith("Section "), chunk.chunk_id
