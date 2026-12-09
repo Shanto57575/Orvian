@@ -158,9 +158,9 @@ class Settings(BaseSettings):
     # gemini,groq,openai). A provider whose API key is missing is skipped.
     LLM_PROVIDERS: str = "gemini,groq,openai"
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     GROQ_API_KEY: str | None = None
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
     OPENAI_API_KEY: str | None = None
     OPENAI_MODEL: str = "gpt-4o-mini"
     # Which orchestrator answers /chat: "graph" (LangGraph port) or "loop" (original loop).

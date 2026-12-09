@@ -2,9 +2,10 @@
 
 Providers are tried in ``LLM_PROVIDERS`` order (default: Gemini free tier -> Groq free tier ->
 OpenAI paid). A provider whose API key is missing is skipped. A call moves to the next
-provider only on a *transient* failure: HTTP 429, a timeout/connection failure, or a 5xx.
-Anything else (bad request, auth failure) is raised immediately, because the next provider
-would not fix it and silently masking it would hide real bugs.
+provider on a *transient* failure (HTTP 429, a timeout/connection failure, or a 5xx) and on a
+failure that belongs to that provider alone: a rejected key (401/403) or a missing or retired
+model (404). Those are logged as errors, so falling back never hides them. Anything else, such
+as a 400 for a malformed request, is raised immediately: every provider would reject it.
 
 Reaching OpenAI logs a warning, since it is the only paid provider in the chain.
 
@@ -121,6 +122,20 @@ def transient_failure_reason(exc: BaseException) -> str | None:
             if "timeout" in name or "deadline" in name or "connect" in name:
                 return "timeout"
             return "server_error"
+    return None
+
+
+def provider_config_failure_reason(exc: BaseException) -> str | None:
+    """Return 'auth_failed' | 'model_unavailable' for a failure only this provider has, else None.
+
+    A revoked key or a retired model on one provider says nothing about the next one, which has
+    its own key and model, so these are worth falling back on.
+    """
+    if _is_auth_failure(exc):
+        return "auth_failed"
+    for err in _exception_chain(exc):
+        if _status_code(err) == 404:
+            return "model_unavailable"
     return None
 
 
@@ -322,10 +337,28 @@ def _provider_runnable(
             message = await bound.ainvoke(messages)
         except Exception as exc:
             reason = transient_failure_reason(exc)
+            if reason is not None:
+                logger.warning(
+                    "llm.provider_unavailable provider=%s model=%s reason=%s",
+                    config.name,
+                    config.model,
+                    reason,
+                    extra={"provider": config.name, "model": config.model, "reason": reason},
+                )
+                raise ProviderUnavailableError(config.name, reason) from exc
+            reason = provider_config_failure_reason(exc)
             if reason is None:
                 raise
-            logger.warning(
-                "llm.provider_unavailable",
+            # Not transient: an operator must fix the key or model. Say so loudly, then let
+            # the next provider answer so one stale setting does not take chat down.
+            logger.error(
+                "llm.provider_misconfigured provider=%s model=%s reason=%s: check %s_API_KEY "
+                "and %s_MODEL",
+                config.name,
+                config.model,
+                reason,
+                config.name.upper(),
+                config.name.upper(),
                 extra={"provider": config.name, "model": config.model, "reason": reason},
             )
             raise ProviderUnavailableError(config.name, reason) from exc
@@ -370,12 +403,16 @@ class FallbackChatClient:
         except LLMError:
             raise
         except ProviderUnavailableError as exc:
-            # Every provider in the chain failed transiently.
+            # Every provider in the chain failed; the code is the first provider's reason.
             raise LLMError(exc.reason) from exc
         except Exception as exc:
             if _is_auth_failure(exc):
                 raise LLMError("auth_failed") from exc
-            logger.warning("llm.provider_error", extra={"error_type": type(exc).__name__})
+            logger.warning(
+                "llm.provider_error error_type=%s",
+                type(exc).__name__,
+                extra={"error_type": type(exc).__name__},
+            )
             raise LLMError("provider_error") from exc
         return _to_llm_response(cast(_ProviderResult, result))
 

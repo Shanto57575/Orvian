@@ -114,7 +114,9 @@ async def chat(
         )
     except LLMError as exc:
         logger.warning(
-            "chat.llm_error",
+            "chat.llm_error code=%s correlation_id=%s",
+            exc.code,
+            correlation_id,
             extra={"correlation_id": correlation_id, "error_code": exc.code},
         )
         raise _error(
