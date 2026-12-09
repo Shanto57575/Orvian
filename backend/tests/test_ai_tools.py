@@ -166,3 +166,26 @@ async def test_execute_all_tools_smoke(db_session: AsyncSession) -> None:
     assert res_docs.ok is True
     assert res_docs.result is not None
     assert res_docs.result["has_evidence"] is True
+
+
+@pytest.mark.asyncio
+async def test_unpaid_tool_disputed_only_argument(db_session: AsyncSession) -> None:
+    fix = await build_business_fixture(db_session)
+    service = BusinessDataService(db_session, fix.account_a, AS_OF)
+
+    ok = await execute_tool(
+        service,
+        "list_unpaid_invoices",
+        json.dumps({"overdue_only": False, "disputed_only": True}),
+    )
+    assert ok.ok is True
+    assert ok.result is not None
+    assert ok.result["disputed_only"] is True
+    assert ok.result["invoices"] == []  # nothing disputed in the fixture
+
+    bad = await execute_tool(
+        service,
+        "list_unpaid_invoices",
+        json.dumps({"overdue_only": False, "disputed_only": "drop table"}),
+    )
+    assert bad.ok is False

@@ -159,3 +159,21 @@ def test_customer_roster_is_unique_and_plausible() -> None:
         if c["name"].endswith("Pty Ltd"):
             assert c["country"] == "AU"
     assert {c["segment"] for c in customers} == {"smb", "mid_market", "enterprise"}
+
+
+def test_dataset_has_one_dispute_per_reason_within_filing_window() -> None:
+    from datetime import timedelta
+
+    from app.db.models import DISPUTE_REASONS
+
+    for anchor in (DEFAULT_ANCHOR, DEFAULT_ANCHOR + timedelta(days=55)):
+        _, invoices, _ = generate_dataset(DEFAULT_SEED, anchor, uuid.uuid4())
+        disputed = [i for i in invoices if i["disputed_on"] is not None]
+        assert sorted(i["dispute_reason"] for i in disputed) == sorted(DISPUTE_REASONS)
+        for inv in disputed:
+            assert inv["status"] == "open"
+            days_after_issue = (inv["disputed_on"] - inv["issue_date"]).days
+            assert 2 <= days_after_issue <= 14  # DOC-REFUNDS: within 15 days of issue
+            assert inv["disputed_on"] <= anchor
+        undisputed = [i for i in invoices if i["disputed_on"] is None]
+        assert all(i["dispute_reason"] is None for i in undisputed)

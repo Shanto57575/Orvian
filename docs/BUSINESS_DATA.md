@@ -42,9 +42,10 @@ User -> /api/v1/chat (FastAPI)
 - **`users`**: Added nullable `account_id` foreign key with `ON DELETE SET NULL`. Users without an account are safely served empty answers without LLM invocation.
 - **`customers`**: Synthetic accounts-receivable customers (`external_ref`, `name`, `email`, `industry`, `country`, `segment`).
   - Constraint: `UNIQUE(account_id, external_ref)` and `UNIQUE(account_id, id)`.
-- **`invoices`**: Accounts-receivable invoices (`invoice_number`, `issue_date`, `due_date`, `currency`, `subtotal_cents`, `tax_cents`, `total_cents`, `status`).
+- **`invoices`**: Accounts-receivable invoices (`invoice_number`, `issue_date`, `due_date`, `currency`, `subtotal_cents`, `tax_cents`, `total_cents`, `status`, `disputed_on`, `dispute_reason`).
   - Constraint: Composite foreign key `FOREIGN KEY(account_id, customer_id) REFERENCES customers(account_id, id)` ensures cross-tenant invoice linkage is rejected at the database level.
-  - Checks: `subtotal_cents >= 0`, `tax_cents >= 0`, `total_cents = subtotal_cents + tax_cents`, `due_date >= issue_date`, `status IN ('open', 'paid', 'void')`.
+  - Checks: `subtotal_cents >= 0`, `tax_cents >= 0`, `total_cents = subtotal_cents + tax_cents`, `due_date >= issue_date`, `status IN ('open', 'paid', 'void')`; `disputed_on` and `dispute_reason` are set together, `disputed_on >= issue_date`, `dispute_reason IN ('pricing', 'duplicate_billing', 'tax_error', 'short_shipment', 'damaged_goods')` (migration 0006).
+  - A dispute is a flag on the invoice, not a status: a disputed invoice is still unpaid, so it stays in outstanding balances and aging.
 - **`payments`**: Applied cash payments (`amount_cents`, `paid_on`, `method`).
   - Constraint: Composite foreign key `FOREIGN KEY(account_id, invoice_id) REFERENCES invoices(account_id, id)`.
   - Checks: `amount_cents > 0`, `method IN ('bank_transfer', 'card', 'ach', 'check')`.
@@ -62,6 +63,8 @@ User -> /api/v1/chat (FastAPI)
    - Mix (default seed): 40 hand-written fictional customers (US, CA, GB, AU; small business to enterprise), ~500
      invoices over 18 months, mostly paid, ~40 open with about a quarter partly paid, a few void. Payer profiles
      range from prompt to delinquent, so every aging bucket is populated. Emails use the reserved `example.com`.
+   - Five recent open invoices are disputed, one per reason, each filed 2-14 days after issue (inside the 15-day
+     window of `DOC-REFUNDS`).
    - **Keep the demo fresh:** set `DEMO_AS_OF_DATE` on the API to the anchor used for seeding. Demo accounts are then
      answered as of that date (aging, "this month"), so the snapshot never goes stale. Non-demo accounts always use
      the real date. Without it, re-seed occasionally; aging otherwise drifts as real days pass.
@@ -82,8 +85,8 @@ uv run python -m scripts.seed_documents
 | Tool Name | Purpose | Parameters |
 |-----------|---------|------------|
 | `get_revenue_summary` | Invoiced revenue vs collected cash by currency for a date range | `start_date`, `end_date` |
-| `list_unpaid_invoices` | Open/overdue invoices, aging breakdown (1-30, 31-60, 61-90, 90+), totals | `overdue_only`, `min_days_overdue`, `customer_ref`, `limit` (max 50) |
-| `get_customer_summary` | Customer lifetime invoiced, collected, outstanding, and overdue amounts | `customer_ref` |
+| `list_unpaid_invoices` | Open/overdue invoices with dispute flags, aging breakdown (1-30, 31-60, 61-90, 90+), totals incl. disputed | `overdue_only`, `min_days_overdue`, `customer_ref`, `disputed_only`, `limit` (max 50) |
+| `get_customer_summary` | Customer lifetime invoiced, collected, outstanding, overdue and disputed amounts | `customer_ref` |
 | `search_customers` | Search customers by name or reference substring | `query` (max 100 chars), `limit` (max 10) |
 | `get_monthly_trend` | Month-by-month invoiced and collected totals | `months` (max 24), `end_month` |
 | `search_policy_documents` | Semantic + lexical search over account-scoped company policy documents | `query` (max 300 chars), `category`, `top_k` (max 8) |

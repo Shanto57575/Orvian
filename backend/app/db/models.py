@@ -224,6 +224,17 @@ class Customer(Base):
     )
 
 
+# Why a customer formally disputed an invoice. A dispute does not change the invoice status:
+# a disputed invoice is still unpaid, so it keeps counting in outstanding balances and aging.
+DISPUTE_REASONS = (
+    "pricing",
+    "duplicate_billing",
+    "tax_error",
+    "short_shipment",
+    "damaged_goods",
+)
+
+
 class Invoice(Base):
     """Synthetic invoice. Monetary amounts are integer minor units (cents)."""
 
@@ -243,6 +254,18 @@ class Invoice(Base):
         CheckConstraint("due_date >= issue_date", name="ck_invoices_due_after_issue"),
         CheckConstraint("status IN ('open', 'paid', 'void')", name="ck_invoices_status"),
         CheckConstraint("length(currency) = 3", name="ck_invoices_currency"),
+        CheckConstraint(
+            "(disputed_on IS NULL) = (dispute_reason IS NULL)", name="ck_invoices_dispute_pair"
+        ),
+        CheckConstraint(
+            "disputed_on IS NULL OR disputed_on >= issue_date",
+            name="ck_invoices_dispute_after_issue",
+        ),
+        CheckConstraint(
+            "dispute_reason IS NULL OR dispute_reason IN ('pricing', 'duplicate_billing', "
+            "'tax_error', 'short_shipment', 'damaged_goods')",
+            name="ck_invoices_dispute_reason",
+        ),
         Index("ix_invoices_account_issue_date", "account_id", "issue_date"),
         Index("ix_invoices_account_status_due", "account_id", "status", "due_date"),
         Index("ix_invoices_account_customer", "account_id", "customer_id"),
@@ -263,6 +286,9 @@ class Invoice(Base):
     tax_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False)
+    # Set together when the customer has formally disputed the invoice (see DISPUTE_REASONS).
+    disputed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    dispute_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
     )

@@ -51,12 +51,17 @@ class UnpaidInvoiceRow(_Result):
     total: Decimal
     paid: Decimal
     outstanding: Decimal
+    disputed: bool = False
+    disputed_on: date | None = None
+    dispute_reason: str | None = None
 
 
 class OutstandingTotal(_Result):
     currency: str
     invoice_count: int
     outstanding: Decimal
+    disputed_invoice_count: int = 0
+    disputed_outstanding: Decimal = Decimal("0.00")
 
 
 AgingBucketName = Literal["current", "1-30", "31-60", "61-90", "90+"]
@@ -74,6 +79,7 @@ class UnpaidInvoicesResult(_Result):
     overdue_only: bool
     min_days_overdue: int
     customer_ref: str | None
+    disputed_only: bool = False
     total_matching: int
     returned: int
     truncated: bool
@@ -82,7 +88,9 @@ class UnpaidInvoicesResult(_Result):
     invoices: list[UnpaidInvoiceRow]
     definitions: str = (
         "unpaid = open invoice with outstanding balance > 0 (total minus payments); "
-        "overdue = unpaid and due_date before as_of; days_overdue = as_of - due_date."
+        "overdue = unpaid and due_date before as_of; days_overdue = as_of - due_date; "
+        "disputed = the customer formally disputed the invoice (disputed_on, dispute_reason); "
+        "a disputed invoice is still unpaid and stays in outstanding and aging."
     )
 
 
@@ -94,6 +102,8 @@ class CustomerTotals(_Result):
     overdue_outstanding: Decimal
     open_invoice_count: int
     overdue_invoice_count: int
+    disputed_outstanding: Decimal = Decimal("0.00")
+    disputed_invoice_count: int = 0
 
 
 class CustomerSummary(_Result):

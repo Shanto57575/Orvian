@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.demo import DEMO_AUTH_PROVIDER, DEMO_ROLE
 from app.config import get_settings
-from app.db.models import Account, Customer, Invoice, Payment, User
+from app.db.models import DISPUTE_REASONS, Account, Customer, Invoice, Payment, User
 
 DEMO_ACCOUNT_SLUG = "demo-brightline-supply"
 DEMO_ACCOUNT_NAME = "Brightline Supply Co. (Synthetic Demo)"
@@ -46,6 +46,10 @@ HISTORY_MONTHS = 18
 TAX_RATE_PERCENT = 8
 # Share of still-open invoices that already received a partial payment (part of the balance).
 PARTIAL_PAYMENT_RATE = 0.2
+# Open invoices the customer has formally disputed (one per reason, filed within the 15-day
+# window of DOC-REFUNDS section 1).
+DISPUTE_COUNT = len(DISPUTE_REASONS)
+DISPUTE_LOOKBACK_DAYS = 120
 _NAMESPACE = uuid.UUID("6f1c2a52-4d0e-4c39-9a57-0f2f6d1e8b10")
 
 # Hand-written fictional customers: (name, industry, country, segment). Industry, country
@@ -314,7 +318,26 @@ def generate_dataset(
                 "created_at": _timestamp(issue),
             }
         )
+    _mark_disputes(invoices, anchor, random.Random(seed * 104729 + 3))
     return customers, invoices, payments
+
+
+def _mark_disputes(invoices: list[dict[str, Any]], anchor: date, rng: random.Random) -> None:
+    """Dispute a few recent open invoices, each filed 2-14 days after its issue date."""
+    for invoice in invoices:
+        invoice["disputed_on"] = None
+        invoice["dispute_reason"] = None
+    eligible = [
+        inv
+        for inv in invoices
+        if inv["status"] == "open"
+        and 2 <= (anchor - inv["issue_date"]).days <= DISPUTE_LOOKBACK_DAYS
+    ]
+    chosen = rng.sample(eligible, min(DISPUTE_COUNT, len(eligible)))
+    for invoice, reason in zip(chosen, rng.sample(DISPUTE_REASONS, len(chosen)), strict=True):
+        latest = min(14, (anchor - invoice["issue_date"]).days)
+        invoice["disputed_on"] = invoice["issue_date"] + timedelta(days=rng.randint(2, latest))
+        invoice["dispute_reason"] = reason
 
 
 async def seed_demo_data(
