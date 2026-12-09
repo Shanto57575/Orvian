@@ -44,6 +44,8 @@ DEFAULT_ANCHOR = date(2026, 10, 15)
 HISTORY_MONTHS = 18
 CUSTOMER_COUNT = 40
 TAX_RATE_PERCENT = 8
+# Share of still-open invoices that already received a partial payment (part of the balance).
+PARTIAL_PAYMENT_RATE = 0.2
 _NAMESPACE = uuid.UUID("6f1c2a52-4d0e-4c39-9a57-0f2f6d1e8b10")
 
 _PREFIXES = [
@@ -172,6 +174,8 @@ def generate_dataset(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Pure, deterministic generation of customer, invoice and payment rows."""
     rng = random.Random(seed)
+    # Separate stream so partial payments do not reshuffle every other generated value.
+    partial_rng = random.Random(seed * 7919 + 1)
     first_month = _month_start(anchor, -(HISTORY_MONTHS - 1))
 
     names = [f"{p} {s}" for p in _PREFIXES for s in _SUFFIXES]
@@ -231,6 +235,7 @@ def generate_dataset(
         total = subtotal + tax
         due = issue + timedelta(days=terms)
         status = "open"
+        payments_before = len(payments)
 
         if rng.random() < 0.02:
             status = "void"
@@ -279,6 +284,28 @@ def generate_dataset(
                     }
                 )
                 status = "paid"
+
+        already_paid = len(payments) > payments_before
+        days_open = (anchor - issue).days
+        if (
+            status == "open"
+            and not already_paid
+            and days_open >= 7
+            and partial_rng.random() < PARTIAL_PAYMENT_RATE
+        ):
+            # Customer paid part of the balance and still owes the rest.
+            partial_on = issue + timedelta(days=partial_rng.randint(7, days_open))
+            payments.append(
+                {
+                    "id": _uid("payment", f"{number}:partial"),
+                    "account_id": account_id,
+                    "invoice_id": invoice_id,
+                    "amount_cents": (total * partial_rng.randint(25, 70)) // 100,
+                    "paid_on": partial_on,
+                    "method": partial_rng.choice(_METHODS[segment]),
+                    "created_at": _timestamp(partial_on),
+                }
+            )
 
         invoices.append(
             {

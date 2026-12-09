@@ -122,3 +122,23 @@ def test_dataset_never_issues_invoices_after_anchor() -> None:
     assert max(p["paid_on"] for p in payments) <= anchor
     # Fresh data: invoices exist in the anchor's own month.
     assert any(i["issue_date"].replace(day=1) == anchor.replace(day=1) for i in invoices)
+
+
+def test_dataset_has_partly_paid_open_invoices() -> None:
+    _, invoices, payments = generate_dataset(DEFAULT_SEED, DEFAULT_ANCHOR, uuid.uuid4())
+    paid_by_invoice: dict[uuid.UUID, int] = {}
+    for p in payments:
+        paid_by_invoice[p["invoice_id"]] = (
+            paid_by_invoice.get(p["invoice_id"], 0) + p["amount_cents"]
+        )
+    open_invoices = [i for i in invoices if i["status"] == "open"]
+    partly_paid = [i for i in open_invoices if paid_by_invoice.get(i["id"], 0) > 0]
+    # A visible handful of partial balances, and none of them overpaid or fully settled.
+    assert len(partly_paid) >= 8
+    assert all(paid_by_invoice[i["id"]] < i["total_cents"] for i in partly_paid)
+    # Paid invoices are paid exactly in full; void invoices carry no payments.
+    for inv in invoices:
+        if inv["status"] == "paid":
+            assert paid_by_invoice[inv["id"]] == inv["total_cents"]
+        if inv["status"] == "void":
+            assert inv["id"] not in paid_by_invoice
