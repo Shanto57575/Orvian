@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.db.models import EmailOutbox
+from app.request_work import track
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -440,7 +441,7 @@ def dispatch_verification_email_background(
         except Exception as exc:
             logger.error("Background verification email failed for %s: %s", to_email, exc)
 
-    asyncio.create_task(_safe_send())
+    track(asyncio.create_task(_safe_send()))
 
 
 def dispatch_password_reset_email_background(to_email: str, token: str) -> None:
@@ -452,7 +453,7 @@ def dispatch_password_reset_email_background(to_email: str, token: str) -> None:
         except Exception as exc:
             logger.error("Background password reset email failed for %s: %s", to_email, exc)
 
-    asyncio.create_task(_safe_send())
+    track(asyncio.create_task(_safe_send()))
 
 
 async def send_password_reset_email(to_email: str, token: str) -> None:
@@ -632,6 +633,7 @@ _pending_outbox_tasks: set[asyncio.Task[bool]] = set()
 def dispatch_outbox_delivery(outbox_id: uuid.UUID) -> asyncio.Task[bool]:
     """Trigger background delivery for an outbox message after transaction commit."""
     task = asyncio.create_task(deliver_outbox_message(outbox_id))
+    track(task)
     _pending_outbox_tasks.add(task)
     task.add_done_callback(_pending_outbox_tasks.discard)
     return task

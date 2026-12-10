@@ -28,6 +28,7 @@ dependencies = [
     "langchain-google-genai>=4.6.0",
     "langchain-groq>=1.2.1",
     "langgraph>=1.2.25",
+    "redis>=5.2",
 ]
 
 [project.optional-dependencies]

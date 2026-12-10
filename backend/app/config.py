@@ -114,6 +114,15 @@ class Settings(BaseSettings):
     # Give up on a new connection after this long instead of the OS default (~20 s).
     DB_CONNECT_TIMEOUT_SECONDS: int = Field(default=10, ge=1, le=60)
 
+    # Rate-limit counters. "memory://" is per process: fine for one server (Render), not for
+    # serverless instances (Vercel), which need a shared store such as Upstash Redis
+    # ("rediss://default:<token>@<host>:6379").
+    RATE_LIMIT_STORAGE_URI: str = "memory://"
+    # Header holding the real client IP, set (not just passed through) by the platform's edge,
+    # e.g. "x-real-ip" on Vercel. Unset: the connecting address, which behind a proxy is the
+    # proxy's. Only set this when the platform overwrites the header, or clients can spoof it.
+    CLIENT_IP_HEADER: str | None = None
+
     # Authentication & Session Security
     AUTH_SECRET_KEY: str = Field(
         default=DEFAULT_DEV_SECRET,

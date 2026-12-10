@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:match*",
-      "destination": "https://orvian-ovbw.onrender.com/api/:match*"
+      "destination": "https://orvian-api.vercel.app/api/:match*"
     },
     {
       "source": "/(.*)",

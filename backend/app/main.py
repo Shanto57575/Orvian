@@ -16,6 +16,7 @@ from starlette.types import ExceptionHandler
 from app.api.v1 import api_v1_router
 from app.auth.limiter import limiter
 from app.config import get_settings
+from app.request_work import FinishRequestWork
 
 settings = get_settings()
 
@@ -41,6 +42,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Outermost: email work a request started finishes before the invocation ends (serverless).
+app.add_middleware(FinishRequestWork)
 
 # Include API v1 router
 app.include_router(api_v1_router)
