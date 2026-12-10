@@ -80,3 +80,59 @@ async def test_outbox_does_not_retry_configuration_errors(
     assert msg.status == "failed"
     assert msg.attempts == 1
     assert "535" in str(msg.last_error)
+
+
+def _smtp_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.com")
+    monkeypatch.setattr(settings, "SMTP_PORT", 587)
+    monkeypatch.setattr(settings, "SMTP_USER", "sender@example.com")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "app-password")
+
+
+@pytest.mark.asyncio
+async def test_hang_up_error_after_acceptance_does_not_resend(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: Gmail dropping the connection at QUIT made the outbox send a second copy."""
+    _smtp_settings(monkeypatch)
+    server = _server(" PLAIN")
+    server.quit.side_effect = smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+    monkeypatch.setattr("smtplib.SMTP", MagicMock(return_value=server))
+
+    outbox_id = uuid.uuid4()
+    db_session.add(
+        EmailOutbox(
+            id=outbox_id,
+            recipient="person@example.com",
+            subject="Verify your Orvian account",
+            body_text="code",
+            status="pending",
+            attempts=0,
+            max_retries=3,
+        )
+    )
+    await db_session.commit()
+
+    assert await deliver_outbox_message(outbox_id) is True
+    server.send_message.assert_called_once()
+    server.close.assert_called_once()
+    db_session.expire_all()
+    row = await db_session.get(EmailOutbox, outbox_id)
+    assert row is not None and row.status == "sent" and row.attempts == 0
+
+
+def test_failed_send_closes_the_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.auth.email import _send_smtp_sync
+
+    _smtp_settings(monkeypatch)
+    server = _server(" PLAIN")
+    server.send_message.side_effect = smtplib.SMTPRecipientsRefused({})
+    monkeypatch.setattr("smtplib.SMTP", MagicMock(return_value=server))
+
+    with pytest.raises(smtplib.SMTPRecipientsRefused):
+        _send_smtp_sync("person@example.com", "Subject", "Body", None)
+    server.close.assert_called_once()
+    server.quit.assert_not_called()

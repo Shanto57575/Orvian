@@ -40,20 +40,6 @@ def _to_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC)
 
 
-def dispatch_verification_email_background(
-    to_email: str,
-    token: str,
-    otp: str | None = None,
-) -> None:
-    """Dispatches verification notification (intercepted by test hooks if needed)."""
-    pass
-
-
-def dispatch_password_reset_email_background(to_email: str, token: str) -> None:
-    """Dispatches password reset notification (intercepted by test hooks if needed)."""
-    pass
-
-
 class AuthService:
     """Authentication and session management workflows."""
 
@@ -137,7 +123,6 @@ class AuthService:
         # Enqueue in PostgreSQL transactional outbox
         outbox_item = enqueue_verification_outbox(db, user.email, raw_jwt, otp=otp_code)
         await db.flush()
-        dispatch_verification_email_background(user.email, raw_jwt, otp=otp_code)
         return otp_code, outbox_item.id
 
     @staticmethod
@@ -774,7 +759,6 @@ class AuthService:
         db.add(db_token)
         outbox_item = enqueue_password_reset_outbox(db, user.email, raw_jwt)
         await db.commit()
-        dispatch_password_reset_email_background(user.email, raw_jwt)
         dispatch_outbox_delivery(outbox_item.id)
         return generic_message
 
