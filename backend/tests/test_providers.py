@@ -21,6 +21,7 @@ from app.ai.pricing import chat_cost_usd, embedding_cost_usd
 from app.ai.providers import (
     FallbackChatClient,
     ProviderConfig,
+    build_fallback_client,
     configured_providers,
     provider_config_failure_reason,
     to_langchain_messages,
@@ -103,6 +104,16 @@ def test_llm_providers_setting_can_pin_one_provider() -> None:
 
 def test_no_keys_means_no_providers() -> None:
     assert configured_providers(Settings()) == []
+
+
+def test_only_the_last_provider_retries() -> None:
+    # Retrying an overloaded provider before handing over costs a full timeout per attempt.
+    settings = Settings(GEMINI_API_KEY="x", GROQ_API_KEY="g", OPENAI_API_KEY="o", LLM_MAX_RETRIES=2)
+    client = build_fallback_client(settings)
+    assert client is not None
+    # max_retries is on each concrete chat model, not on BaseChatModel.
+    retries = {cfg.name: getattr(model, "max_retries") for cfg, model in client._models}  # noqa: B009
+    assert retries == {"gemini": 0, "groq": 0, "openai": 2}
 
 
 @pytest.mark.parametrize("value", ["gemini,claude", "groq,groq"])

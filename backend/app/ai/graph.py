@@ -37,8 +37,10 @@ from app.ai.orchestrator import (
     complete_turn,
     evaluate_final_answer,
     exceeds_limits,
+    figures_to_revise,
     initial_messages,
     record_usage,
+    revision_messages,
     tool_result_message,
 )
 from app.ai.streaming import AnswerStream, ChatEventSink
@@ -55,8 +57,10 @@ class ChatGraphState(TypedDict):
     executions: list[ToolExecution]
     last_response: LLMResponse | None
     iterations: int
+    question: str
+    revisions: int  # rewrites requested because the answer stated unsupported amounts
     usage: ChatOutcome  # token/provider/cost accumulator (answer fields unused here)
-    status: ChatStatus | None
+    status: ChatStatus | Literal["revise"] | None
     answer: str
     citations: list[DocumentCitation]
     abstain_reason: AbstainReason | None
@@ -118,12 +122,26 @@ def build_chat_graph(
         return {"messages": messages, "executions": executions}
 
     def route_after_tools(state: ChatGraphState) -> Literal["agent", "abstain"]:
-        return "agent" if state["iterations"] < limits.max_iterations else "abstain"
+        # A requested rewrite gets its own model call on top of max_iterations.
+        budget = limits.max_iterations + state["revisions"]
+        return "agent" if state["iterations"] < budget else "abstain"
 
-    def verify(state: ChatGraphState) -> dict[str, Any]:
+    async def verify(state: ChatGraphState) -> dict[str, Any]:
         response = state["last_response"]
         assert response is not None
-        status, answer, citations = evaluate_final_answer(response.content, state["executions"])
+        figures = figures_to_revise(
+            response, state["executions"], state["question"], state["revisions"]
+        )
+        if figures:
+            await answer_stream.discard()
+            return {
+                "messages": [*state["messages"], *revision_messages(response, figures)],
+                "revisions": state["revisions"] + 1,
+                "status": "revise",
+            }
+        status, answer, citations = evaluate_final_answer(
+            response.content, state["executions"], state["question"]
+        )
         if status == "ok":
             return {"status": status, "answer": answer, "citations": citations}
         return {
@@ -133,7 +151,9 @@ def build_chat_graph(
             "abstain_reason": "ungrounded",
         }
 
-    def route_after_verify(state: ChatGraphState) -> Literal["respond", "abstain"]:
+    def route_after_verify(state: ChatGraphState) -> Literal["agent", "respond", "abstain"]:
+        if state["status"] == "revise":
+            return "agent"
         return "respond" if state["status"] == "ok" else "abstain"
 
     def respond(state: ChatGraphState) -> dict[str, Any]:
@@ -159,7 +179,7 @@ def build_chat_graph(
     graph.add_edge(START, "agent")
     graph.add_conditional_edges("agent", route_after_agent, ["tools", "verify", "abstain"])
     graph.add_conditional_edges("tools", route_after_tools, ["agent", "abstain"])
-    graph.add_conditional_edges("verify", route_after_verify, ["respond", "abstain"])
+    graph.add_conditional_edges("verify", route_after_verify, ["agent", "respond", "abstain"])
     graph.add_edge("respond", END)
     graph.add_edge("abstain", END)
     return graph.compile()
@@ -193,6 +213,8 @@ async def run_chat_graph(
         "executions": [],
         "last_response": None,
         "iterations": 0,
+        "question": message,
+        "revisions": 0,
         "usage": usage,
         "status": None,
         "answer": "",
@@ -200,9 +222,9 @@ async def run_chat_graph(
         "abstain_reason": None,
     }
     # Each loop is two super-steps (agent + tools); the limits above end it well before this.
-    final = await graph.ainvoke(initial, {"recursion_limit": 2 * max_iterations + 6})
+    final = await graph.ainvoke(initial, {"recursion_limit": 2 * max_iterations + 10})
     status = final["status"]
-    assert status is not None
+    assert status is not None and status != "revise"
     usage.status = status
     usage.answer = final["answer"]
     usage.citations = final["citations"]

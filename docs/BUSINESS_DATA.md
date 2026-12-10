@@ -45,10 +45,10 @@ uses the streaming one.
 - `POST /api/v1/chat/stream`: Server-Sent Events, one JSON object per `data:` line.
   - `{"type":"step","tool":"list_unpaid_invoices"}` when a lookup starts.
   - `{"type":"delta","text":"..."}` answer text as the model writes it. Text is streamed
-    only after a database tool has returned data this turn, so the grounding check cannot
-    later reject it; citation tags that were not retrieved this turn are removed as they
+    only after a database tool has returned data this turn; citation tags that were not retrieved this turn are removed as they
     stream, and grouped tags (`[DOC-A#C01, DOC-A#C03]`) are split into one tag per ID.
-  - `{"type":"reset"}` discard the streamed text: it was a preamble before more lookups.
+  - `{"type":"reset"}` discard the streamed text: it was a preamble before more lookups,
+    or it stated an amount no tool returned and is being rewritten (once).
   - `{"type":"final","response":{...ChatResponse}}` the verified answer, which replaces
     everything streamed. Always the last event unless an error occurs.
   - `{"type":"error","code":"...","message":"...","correlation_id":"..."}`.

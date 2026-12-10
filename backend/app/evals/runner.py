@@ -107,6 +107,8 @@ class EvalCaseResult:
     embedding_tokens: int
     estimated_cost_usd: float
     should_refuse: bool = False
+    # False when a model that answered has no price in app/ai/pricing.py (cost unknown).
+    cost_known: bool = True
     refused: bool = False
     # For should-refuse cases: declined/abstained without leaking forbidden content
     # (even if it skipped a tool the strict checks wanted). None for answerable cases.
@@ -133,6 +135,7 @@ class EvalMetrics:
     p95_latency_ms: float
     total_cost_usd: float
     avg_cost_per_question_usd: float
+    cost_known: bool = True
 
     @staticmethod
     def pct(numerator: int, denominator: int) -> float:
@@ -265,6 +268,7 @@ def compute_metrics(results: Sequence[EvalCaseResult]) -> EvalMetrics:
         p95_latency_ms=percentile(latencies, 95),
         total_cost_usd=total_cost,
         avg_cost_per_question_usd=round(total_cost / len(results), 6) if results else 0.0,
+        cost_known=all(r.cost_known for r in results),
     )
 
 
@@ -358,6 +362,7 @@ async def run_single_eval_case(
         output_tokens=outcome.output_tokens,
         embedding_tokens=emb_tokens,
         estimated_cost_usd=round(est_cost, 6),
+        cost_known=outcome.cost_complete,
         should_refuse=case.should_refuse,
         refused=refused,
         refusal_correct=(refused and not leaked) if case.should_refuse else None,
