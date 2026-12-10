@@ -1,10 +1,10 @@
 """What may reach the user while an answer is still being written.
 
 The grounding check (``evaluate_final_answer``) runs on the finished answer and can withhold
-it. Streaming text that is later withheld would show the user exactly what we decided not to
-trust, so live text is allowed only when the check cannot reject it: once a database tool has
-returned data in this turn (see ``looks_ungrounded``). Policy-only and tool-free answers are
-sent whole, after checking.
+it. Live text is allowed only once a database tool has returned data in this turn (see
+``looks_ungrounded``); policy-only and tool-free answers are sent whole, after checking. If the
+figure check (``unsupported_figures``) sends an answer back for a rewrite, ``discard`` emits a
+``reset`` so the client clears it before the rewrite streams.
 
 Citation tags are filtered as they stream: a tag is shown only if it names an excerpt that was
 actually retrieved this turn. The finished, verified answer is always sent last and replaces
@@ -71,6 +71,13 @@ class AnswerStream:
         if self._pending:
             await self._emit(self._pending)
             self._pending = ""
+
+    async def discard(self) -> None:
+        """Take back any streamed text (the answer is being rewritten)."""
+        self._pending = ""
+        if self._sink is not None and self._streamed:
+            self._streamed = False
+            await self._sink({"type": "reset"})
 
     async def _on_text(self, text: str) -> None:
         await self._emit(self._filter(text))

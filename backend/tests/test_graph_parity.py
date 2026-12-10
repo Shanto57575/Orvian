@@ -187,6 +187,7 @@ def test_graph_shape() -> None:
         "agent -.-> abstain",
         "tools -.-> agent",
         "tools -.-> abstain",
+        "verify -.-> agent",
         "verify -.-> respond",
         "verify -.-> abstain",
         "respond --> __end__",

@@ -108,6 +108,11 @@ class Settings(BaseSettings):
     DB_MAX_OVERFLOW: int = 20
     DB_POOL_PRE_PING: bool = True
     DB_POOL_TIMEOUT: int = 30
+    # Replace pooled connections older than this. Below Neon's 5-minute idle suspend, so a
+    # request never waits on a connection the suspended compute has silently dropped.
+    DB_POOL_RECYCLE_SECONDS: int = Field(default=240, ge=30)
+    # Give up on a new connection after this long instead of the OS default (~20 s).
+    DB_CONNECT_TIMEOUT_SECONDS: int = Field(default=10, ge=1, le=60)
 
     # Authentication & Session Security
     AUTH_SECRET_KEY: str = Field(

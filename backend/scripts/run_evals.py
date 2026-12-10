@@ -253,7 +253,8 @@ def format_report_text(report: EvalSuiteReport) -> str:
         (
             f"Latency p50 {m.p50_latency_ms:.0f} ms / p95 {m.p95_latency_ms:.0f} ms | "
             f"Tokens: {report.total_input_tokens} in / {report.total_output_tokens} out / "
-            f"{report.total_embedding_tokens} emb | Est. cost: ${m.total_cost_usd:.5f}"
+            f"{report.total_embedding_tokens} emb | Est. cost: "
+            f"{f'${m.total_cost_usd:.5f}' if m.cost_known else 'unknown (unpriced model)'}"
         ),
         "-" * 86,
     ]

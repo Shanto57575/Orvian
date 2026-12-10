@@ -165,10 +165,17 @@ def configured_providers(settings: Settings) -> list[ProviderConfig]:
     return configs
 
 
-def build_chat_model(config: ProviderConfig, settings: Settings) -> BaseChatModel:
-    """Instantiate the LangChain chat model for one provider (deterministic settings)."""
+def build_chat_model(
+    config: ProviderConfig, settings: Settings, *, last_in_chain: bool = True
+) -> BaseChatModel:
+    """Instantiate the LangChain chat model for one provider (deterministic settings).
+
+    Only the last provider in the fallback chain retries: retrying an overloaded provider
+    before handing over doubles the wait (a full timeout per attempt) when the next
+    provider could answer at once.
+    """
     timeout = float(settings.LLM_TIMEOUT_SECONDS)
-    retries = settings.LLM_MAX_RETRIES
+    retries = settings.LLM_MAX_RETRIES if last_in_chain else 0
     max_tokens = settings.LLM_MAX_OUTPUT_TOKENS
     if config.name == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
@@ -509,4 +516,9 @@ def build_fallback_client(settings: Settings) -> FallbackChatClient | None:
     configs = configured_providers(settings)
     if not configs:
         return None
-    return FallbackChatClient([(cfg, build_chat_model(cfg, settings)) for cfg in configs])
+    return FallbackChatClient(
+        [
+            (cfg, build_chat_model(cfg, settings, last_in_chain=index == len(configs) - 1))
+            for index, cfg in enumerate(configs)
+        ]
+    )

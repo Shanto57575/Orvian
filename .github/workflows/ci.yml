@@ -41,6 +41,14 @@ jobs:
       - name: Run Pytest Tests
         run: uv run pytest
 
+      - name: Eval suite (deterministic replay, both orchestrators)
+        env:
+          ORVIAN_IGNORE_ENV_FILE: "1"
+        # Fails the job if any of the 36 cases fails; the table lands in the run summary.
+        run: |
+          uv run python -m scripts.run_evals --orchestrator both --markdown eval-report.md
+          cat eval-report.md >> "$GITHUB_STEP_SUMMARY"
+
   frontend:
     name: Frontend Lint, Typecheck, Test & Build
     runs-on: ubuntu-latest
@@ -81,3 +89,41 @@ jobs:
 
       - name: Build Frontend Application
         run: pnpm run build
+
+  e2e:
+    name: End-to-end (Playwright, Chrome)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.2
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # Uses the Google Chrome preinstalled on GitHub's ubuntu runners (channel: chrome).
+      - name: Run Playwright tests
+        run: pnpm run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 7

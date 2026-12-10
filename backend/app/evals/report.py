@@ -15,9 +15,11 @@ def _ms(value: float) -> str:
     return f"{value / 1000:.2f} s" if value >= 1000 else f"{value:.0f} ms"
 
 
-def _usd(value: float, live: bool) -> str:
+def _usd(value: float, live: bool, known: bool = True) -> str:
     if not live:
         return "n/a (no model calls)"
+    if not known:
+        return "unknown (model not in app/ai/pricing.py)"
     return f"${value:.4f}"
 
 
@@ -39,8 +41,8 @@ def summary_rows(report: EvalSuiteReport) -> list[tuple[str, str]]:
         ("Over-refusals (answerable cases refused)", _ratio(m.over_refusals, m.answerable_cases)),
         ("Latency p50", _ms(m.p50_latency_ms)),
         ("Latency p95", _ms(m.p95_latency_ms)),
-        ("Est. cost, whole run (paid-plan prices)", _usd(m.total_cost_usd, live)),
-        ("Est. cost per question", _usd(m.avg_cost_per_question_usd, live)),
+        ("Est. cost, whole run (paid-plan prices)", _usd(m.total_cost_usd, live, m.cost_known)),
+        ("Est. cost per question", _usd(m.avg_cost_per_question_usd, live, m.cost_known)),
     ]
 
 
