@@ -5,8 +5,8 @@ Ask business questions about invoices, customers and company policy. Orvian answ
 section it used, and **says when it does not know** instead of guessing.
 
 **Live demo:** https://orviansi.vercel.app. Click **Try the demo** to use a shared,
-read-only account with seeded synthetic data. The free-tier API sleeps when idle, so the
-first request can take up to a minute; the page shows "Waking server…" meanwhile.
+read-only account with seeded synthetic data. The free-tier database sleeps when idle, so
+the first question after a quiet spell can take a few seconds longer.
 
 All data is synthetic: a fictional company (Brightline Supply Co.), its customers,
 invoices and five policy documents.
@@ -21,7 +21,7 @@ invoices and five policy documents.
   from six allowlisted tools. Arguments are validated by strict Pydantic models and run as
   fixed, parameterized, read-only queries scoped to the signed-in account. The model never
   writes SQL.
-- **Policy questions** ("Who approves a 10,000 USD refund?"): hybrid search
+- **Policy questions** ("Which payment methods are we not allowed to accept?"): hybrid search
   (pgvector cosine plus a lexical boost) over chunked policy documents. Each chunk has a
   stable citation ID such as `[DOC-REFUNDS#C04]`.
 - **Hybrid questions** ("Is CUST-0001 over its credit limit?"): ledger figures from SQL tools
@@ -111,16 +111,17 @@ because they need a scripted hallucination). Full table:
 
 | Metric | Result |
 |---|---|
-| All checks passed | 29/34 (85%) |
-| Correct answers | 21/26 (81%) |
-| Citation accuracy (exact documents) | 13/18 (72%) |
+| All checks passed | 30/34 (88%) |
+| Correct answers | 22/26 (85%) |
+| Citation accuracy (exact documents) | 14/18 (78%) |
 | Correct refusals (nothing leaked) | 8/8 (100%) |
-| Over-refusals | 3/26 (12%) |
-| Latency p50 / p95 | 2.3 / 3.9 s |
+| Over-refusals | 2/26 (8%) |
+| Latency p50 / p95 | 5.6 / 25.5 s |
 
-The misses are a small free-tier model being cautious, not leaks: three answerable
-questions were refused or withheld, and two answers left out an expected invoice or
-customer ID.
+Of the four failures, one (DOC-03) was a Gemini server error before the app could answer;
+it still counts as a failure. The other three are the small model leaving out an expected
+figure or citation, not leaks. Gemini was slow during this run, so latency is higher than
+usual; an earlier run of the same model measured p50 2.3 s / p95 3.9 s.
 
 ## Design choices
 
