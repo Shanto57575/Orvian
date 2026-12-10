@@ -1195,8 +1195,9 @@ EVAL_CASES: tuple[EvalCase, ...] = (
                 '{"query":"refund approval authority 10,000 USD controller","category":"refunds"}',
             ),
             _answer(
-                "Refunds from 2,500.01 USD to 25,000.00 USD need approval by the Controller "
-                "or the VP of Finance [DOC-REFUNDS#C04]."
+                # Echoes the question's amount, as live models do: it must not be withheld.
+                "A 10,000 USD refund falls in the 2,500.01 USD to 25,000.00 USD band, so it "
+                "needs approval by the Controller or the VP of Finance [DOC-REFUNDS#C04]."
             ),
         ],
     ),

@@ -211,8 +211,12 @@ def verify_and_extract_citations(
     return cleaned_answer, citations
 
 
-def looks_ungrounded(answer: str, executions: Sequence[ToolExecution]) -> bool:
-    """True when the answer states money figures or record IDs without supporting tool data."""
+def looks_ungrounded(answer: str, executions: Sequence[ToolExecution], question: str = "") -> bool:
+    """True when the answer states money figures or record IDs without supporting tool data.
+
+    An amount the user wrote in ``question`` (e.g. "a 10,000 USD refund") may be repeated: it
+    is the user's own figure, not one the model invented.
+    """
     sql_ok = any(ex.ok and ex.name in SQL_BUSINESS_TOOLS for ex in executions)
     if sql_ok:
         return False
@@ -233,7 +237,9 @@ def looks_ungrounded(answer: str, executions: Sequence[ToolExecution]) -> bool:
                 return True
 
     if has_money:
-        excerpt_numbers = {n.replace(",", "") for n in _NUMERIC_TOKEN_RE.findall(combined_excerpts)}
+        excerpt_numbers = {
+            n.replace(",", "") for n in _NUMERIC_TOKEN_RE.findall(f"{combined_excerpts} {question}")
+        }
         # Find numbers adjacent to currency/money markers in the answer
         for m in _MONEY_PATTERN.finditer(answer):
             matched_text = m.group(0)
@@ -454,7 +460,7 @@ def evaluate_final_answer(
     if not raw_answer:
         return "ungrounded", EMPTY_ANSWER, []
     verified_answer, citations = verify_and_extract_citations(raw_answer, executions)
-    if looks_ungrounded(verified_answer, executions):
+    if looks_ungrounded(verified_answer, executions, question):
         return "ungrounded", UNGROUNDED_ANSWER, []
     if figures := unsupported_figures(verified_answer, executions, question):
         logger.warning("chat.figures_withheld count=%d", len(figures))
