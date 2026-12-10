@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.db.models import EmailOutbox
+from app.request_work import track
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -161,24 +162,30 @@ def _send_smtp_sync(
     tls_context = ssl.create_default_context()
     timeout = settings.SMTP_TIMEOUT_SECONDS
 
+    server: smtplib.SMTP
     if settings.SMTP_PORT == 465:
-        with smtplib.SMTP_SSL(
+        server = smtplib.SMTP_SSL(
             settings.SMTP_HOST,
             settings.SMTP_PORT,
             context=tls_context,
             timeout=timeout,
-        ) as server:
-            _smtp_login(server, settings.SMTP_USER, settings.SMTP_PASSWORD)
-            server.send_message(msg)
+        )
     else:
-        with smtplib.SMTP(
-            settings.SMTP_HOST,
-            settings.SMTP_PORT,
-            timeout=timeout,
-        ) as server:
+        server = smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=timeout)
+    try:
+        if settings.SMTP_PORT != 465:
             server.starttls(context=tls_context)
-            _smtp_login(server, settings.SMTP_USER, settings.SMTP_PASSWORD)
-            server.send_message(msg)
+        _smtp_login(server, settings.SMTP_USER, settings.SMTP_PASSWORD)
+        server.send_message(msg)
+    except BaseException:
+        server.close()
+        raise
+    # The server has accepted the message. An error while hanging up (Gmail often drops the
+    # connection at QUIT) must not count as a failed send, or the outbox retry sends it again.
+    try:
+        server.quit()
+    except (smtplib.SMTPException, OSError):
+        server.close()
 
 
 # ====================================================================
@@ -382,98 +389,6 @@ def _render_password_reset_html(reset_url: str, expire_minutes: int) -> str:
 
 
 # ====================================================================
-# Public Dispatch Helpers
-# ====================================================================
-async def send_verification_email(
-    to_email: str,
-    token: str,
-    otp: str | None = None,
-) -> None:
-    """Send email verification link and 6-digit OTP code with text and responsive HTML."""
-    verify_url = f"{settings.FRONTEND_URL}/verify-email?token={token}"
-    subject = "Verify your Orvian account"
-    otp_text = (
-        f"\nYour 6-digit verification code is: {otp}\n"
-        f"This verification code expires in "
-        f"{settings.EMAIL_VERIFICATION_OTP_EXPIRE_MINUTES} minutes.\n\n"
-        if otp
-        else ""
-    )
-    text = (
-        f"Welcome to Orvian!\n\n"
-        f"{otp_text}"
-        f"Enter this code in your app to verify your account, or visit the link below:\n"
-        f"{verify_url}\n\n"
-        f"This link expires in {settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS} hours.\n"
-        f"If you did not create an account, you can safely ignore this email."
-    )
-    if settings.ENVIRONMENT == "development" and otp:
-        logger.warning(
-            "\n"
-            "============================================================\n"
-            "  [DEV VERIFICATION OTP]  \n"
-            "  Recipient: %s\n"
-            "  6-digit Code: %s (Expires in %s min)\n"
-            "============================================================",
-            to_email,
-            otp,
-            settings.EMAIL_VERIFICATION_OTP_EXPIRE_MINUTES,
-        )
-    html = _render_verification_html(
-        verify_url,
-        settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS,
-        otp,
-    )
-    await send_email(to_email, subject, text, html)
-
-
-def dispatch_verification_email_background(
-    to_email: str,
-    token: str,
-    otp: str | None = None,
-) -> None:
-    """Decouple email delivery from HTTP transaction to eliminate timing side-channels."""
-
-    async def _safe_send() -> None:
-        try:
-            await send_verification_email(to_email, token, otp)
-        except Exception as exc:
-            logger.error("Background verification email failed for %s: %s", to_email, exc)
-
-    asyncio.create_task(_safe_send())
-
-
-def dispatch_password_reset_email_background(to_email: str, token: str) -> None:
-    """Decouple email delivery from HTTP transaction to eliminate timing side-channels."""
-
-    async def _safe_send() -> None:
-        try:
-            await send_password_reset_email(to_email, token)
-        except Exception as exc:
-            logger.error("Background password reset email failed for %s: %s", to_email, exc)
-
-    asyncio.create_task(_safe_send())
-
-
-async def send_password_reset_email(to_email: str, token: str) -> None:
-    """Send password reset link with text and responsive HTML."""
-    reset_url = f"{settings.FRONTEND_URL}/reset-password?token={token}"
-    subject = "Reset your Orvian password"
-    text = (
-        f"We received a request to reset your Orvian password.\n\n"
-        f"Please visit the link below to set a new password:\n"
-        f"{reset_url}\n\n"
-        f"This link expires in {settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES} minutes.\n"
-        f"If you did not request a password reset, you can safely ignore this email."
-    )
-    html = _render_password_reset_html(
-        reset_url,
-        settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES,
-    )
-    await send_email(to_email, subject, text, html)
-
-
-# ====================================================================
 # Transactional PostgreSQL Outbox
 # ====================================================================
 _outbox_session_factory: async_sessionmaker[AsyncSession] | None = None
@@ -632,6 +547,7 @@ _pending_outbox_tasks: set[asyncio.Task[bool]] = set()
 def dispatch_outbox_delivery(outbox_id: uuid.UUID) -> asyncio.Task[bool]:
     """Trigger background delivery for an outbox message after transaction commit."""
     task = asyncio.create_task(deliver_outbox_message(outbox_id))
+    track(task)
     _pending_outbox_tasks.add(task)
     task.add_done_callback(_pending_outbox_tasks.discard)
     return task

@@ -1,5 +1,6 @@
 """Comprehensive automated tests for authentication, sessions, CSRF, and authorization."""
 
+import asyncio
 import contextlib
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,7 @@ from app.auth.security import (
 from app.config import DEFAULT_DEV_SECRET, Settings
 from app.db.models import EmailOutbox, User, UserSession, UserToken
 from app.db.session import Base
+from tests.email_capture import capture_emails
 
 
 # ====================================================================
@@ -491,14 +493,7 @@ async def test_pre_registration_takeover_prevention(
 
     captured_otps: list[str] = []
 
-    def mock_dispatch(to_email: str, token: str, otp: str | None = None) -> None:
-        if otp:
-            captured_otps.append(otp)
-
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        mock_dispatch,
-    )
+    capture_emails(monkeypatch, otps=captured_otps)
 
     # 1. Attacker pre-registers victim's email
     reg1 = await async_client.post(
@@ -783,8 +778,7 @@ async def test_smtp_delivery_failure_prevents_account_enumeration(
     async def mock_failing_email(*args: object, **kwargs: object) -> None:
         raise RuntimeError("SMTP connection dropped or host unreachable")
 
-    monkeypatch.setattr(email, "send_verification_email", mock_failing_email)
-    monkeypatch.setattr(email, "send_password_reset_email", mock_failing_email)
+    monkeypatch.setattr(email, "send_email", mock_failing_email)
 
     # 1. Registration with failing email delivery returns 200 generic message
     reg_res = await async_client.post(
@@ -813,10 +807,7 @@ async def test_otp_verification_and_automatic_login(
     password = "StrongPassword123!"
 
     captured_otps: list[str] = []
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        lambda to_email, token, otp=None: captured_otps.append(otp) if otp else None,
-    )
+    capture_emails(monkeypatch, otps=captured_otps)
 
     # 1. Register new user
     reg_res = await async_client.post(
@@ -872,10 +863,7 @@ async def test_otp_attempt_limits_and_lockout(
     password = "ValidPassword123!"
 
     captured_otps: list[str] = []
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        lambda to_email, token, otp=None: captured_otps.append(otp) if otp else None,
-    )
+    capture_emails(monkeypatch, otps=captured_otps)
 
     reg_res = await async_client.post(
         "/api/v1/auth/register",
@@ -920,10 +908,7 @@ async def test_otp_expiry_rejection(
 
     email = "expired_otp@example.com"
     captured_otps: list[str] = []
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        lambda to_email, token, otp=None: captured_otps.append(otp) if otp else None,
-    )
+    capture_emails(monkeypatch, otps=captured_otps)
 
     await async_client.post(
         "/api/v1/auth/register",
@@ -963,10 +948,7 @@ async def test_sibling_verification_method_invalidation(
     from sqlalchemy import select
 
     captured_tokens: list[dict[str, str | None]] = []
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        lambda to_email, token, otp=None: captured_tokens.append({"token": token, "otp": otp}),
-    )
+    capture_emails(monkeypatch, tokens=captured_tokens)
 
     # 1. Register user
     email = "sibling_test@example.com"
@@ -1010,14 +992,7 @@ async def test_password_recovery_invalidates_pending_challenges(
 ) -> None:
     """Finding 2: Password recovery invalidates pending signup/verification challenges."""
     captured_otps: list[str] = []
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        lambda to_email, token, otp=None: captured_otps.append(otp) if otp else None,
-    )
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_password_reset_email_background",
-        lambda to_email, token: None,
-    )
+    capture_emails(monkeypatch, otps=captured_otps)
 
     # 1. Register unverified user
     email = "recovery_invalidation@example.com"
@@ -1083,10 +1058,7 @@ async def test_resend_otp_cooldown_and_abuse_prevention(
 ) -> None:
     """Finding 3: Safe resend behavior enforces a 60-second cooldown."""
     email = "resend_cooldown@example.com"
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        lambda to_email, token, otp=None: None,
-    )
+    capture_emails(monkeypatch)
 
     # 1. Initial registration
     await async_client.post(
@@ -1132,7 +1104,6 @@ async def test_concurrent_registration_independent_sessions() -> None:
 
     serialize cleanly via PostgreSQL row locking without race conditions or overwriting.
     """
-    import asyncio
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -1282,10 +1253,7 @@ async def test_persistent_otp_attempt_budget_across_resends(
     Resending must never restore guesses.
     """
     captured_otps: list[str] = []
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        lambda to_email, token, otp=None: captured_otps.append(otp) if otp else None,
-    )
+    capture_emails(monkeypatch, otps=captured_otps)
 
     email = "persistent_budget@example.com"
     reg = await async_client.post(
@@ -1350,7 +1318,6 @@ async def test_concurrent_registration_and_verification_deadlock_elimination() -
     """Codex Finding 2 (P2): Consistent lock ordering (User before UserToken)
     eliminates registration/verification deadlocks under overlapping concurrent requests.
     """
-    import asyncio
 
     from app.auth.service import AuthService
     from app.schemas.auth import RegisterRequest
@@ -1428,10 +1395,7 @@ async def test_preserve_pending_credentials_on_resend_and_successful_login(
     when resending verification. Verify that a successfully verified account can actually log in.
     """
     captured_otps: list[str] = []
-    monkeypatch.setattr(
-        "app.auth.service.dispatch_verification_email_background",
-        lambda to_email, token, otp=None: captured_otps.append(otp) if otp else None,
-    )
+    capture_emails(monkeypatch, otps=captured_otps)
 
     email = "preserve_creds@example.com"
     password = "OriginalSecretPassword123!"
@@ -1545,3 +1509,31 @@ async def test_postgresql_transactional_outbox_reliability_and_bounded_retries(
     await db_session.refresh(msg2)
     assert msg2.status == "sent"
     assert msg2.processed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_each_auth_action_sends_exactly_one_email(
+    async_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Registration and password reset each send one email, delivered within the request."""
+    otps: list[str] = []
+    sent = capture_emails(monkeypatch, otps=otps)
+    email = "one_email@example.com"
+
+    reg = await async_client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "ValidPassword123!"},
+    )
+    assert reg.status_code == 200
+    assert [m["subject"] for m in sent] == ["Verify your Orvian account"]
+
+    # Reset emails go to verified accounts only.
+    verify = await async_client.post(
+        "/api/v1/auth/verify-otp", json={"email": email, "otp": otps[0]}
+    )
+    assert verify.status_code == 200
+    sent.clear()
+    reset = await async_client.post("/api/v1/auth/forgot-password", json={"email": email})
+    assert reset.status_code == 200
+    assert len(sent) == 1 and sent[0]["to"] == email

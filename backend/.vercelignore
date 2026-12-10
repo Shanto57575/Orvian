@@ -1,0 +1,9 @@
+# Only used when deploying with the Vercel CLI from this folder (git deploys never see .env).
+.env
+.env.*
+!.env.example
+.venv/
+tests/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

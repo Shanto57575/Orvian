@@ -137,6 +137,51 @@ variable names.
    daily limit; a rate-limited case is recorded as failed, not skipped. Afterwards update the
    "Live run" line in `README.md`.
 
+## Option: API on Vercel instead of Render
+
+The same FastAPI app runs as a second Vercel project (Python runtime, Fluid compute), next to
+the frontend project. It avoids Render's one-minute cold start; Vercel instances start in
+seconds. Checked against Vercel's limits:
+
+- **Bundle**: the Linux runtime dependencies (LangChain, LangGraph, provider SDKs, psycopg)
+  unpack to about 176 MB. Vercel's Python limit is 500 MB.
+- **Duration**: Hobby allows 300 s per request (the default with Fluid compute). A chat
+  answer is bounded by 5 model calls plus one rewrite with a 30 s timeout each; typical
+  answers take 2-4 s. SSE streaming is supported on the Python runtime.
+- **Email after the response**: verification and reset emails are sent after the response
+  (no timing signal). `FinishRequestWork` (`app/request_work.py`) keeps the invocation alive
+  until they finish, since a serverless instance may be frozen once the response is sent.
+- **Rate limits**: in-memory counters are per instance. Set `RATE_LIMIT_STORAGE_URI` to a
+  shared Redis (Upstash free tier) to share them; without it each instance counts on its own.
+- **Startup**: no startup hooks; the database pool is created lazily. The Windows event-loop
+  line in `app/main.py` only runs on Windows.
+
+**Vercel dashboard → Add New → Project**, import this repository a second time:
+
+| Setting | Value |
+|---|---|
+| Project name | `orvian-api` (gives `https://orvian-api.vercel.app`, the URL in `frontend/vercel.json`) |
+| Framework Preset | FastAPI (detected from `app/main.py`) |
+| Root Directory | `backend` |
+| Build / Install command | defaults (dependencies come from `pyproject.toml` and `uv.lock`) |
+| Fluid compute | on (default for new projects) |
+
+Environment variables: the same as the Render table above, except `PYTHON_VERSION`, plus:
+
+| Variable | Notes |
+|---|---|
+| `RATE_LIMIT_STORAGE_URI` | Optional. `rediss://default:<token>@<host>:6379` from Upstash. Unset: per-instance memory. |
+| `CLIENT_IP_HEADER` | Optional. `x-real-ip` once checked that it holds the visitor's IP behind the frontend rewrite. Unset: visitors share limits, as on Render. |
+
+`FRONTEND_URL`, `CORS_ORIGINS`, `SESSION_COOKIE_SAMESITE=lax` and the Google redirect URI stay
+on the frontend origin: the browser still calls only `https://orviansi.vercel.app/api/*`.
+
+Order: create the API project and set its variables first, check
+`https://orvian-api.vercel.app/api/v1/health`, then deploy the frontend whose `vercel.json`
+points there. If the project name differs, change the one URL in `frontend/vercel.json`. To
+roll back, point that URL at Render again. Migrations still run from a laptop against
+`DIRECT_DATABASE_URL`.
+
 ## Operational notes
 
 - **Cold starts**: the free Render instance sleeps after 15 minutes without traffic and takes about
