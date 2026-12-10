@@ -42,7 +42,7 @@ invoices and five policy documents.
 
 ```mermaid
 flowchart LR
-    UI["React 19 + TanStack Query<br/>(Vercel)"] -->|"/api/* (rewrite)"| API["FastAPI /api/v1/chat/stream<br/>(Render, SSE)"]
+    UI["React 19 + TanStack Query<br/>(Vercel)"] -->|"/api/* (rewrite)"| API["FastAPI /api/v1/chat/stream<br/>(Vercel Python, SSE)"]
     API --> G
     subgraph G["LangGraph StateGraph (app/ai/graph.py)"]
         direction TB
