@@ -179,12 +179,6 @@ export const authApi = {
     })
   },
 
-  async logoutAll(): Promise<MessageResponse> {
-    return apiRequest<MessageResponse>('/api/v1/auth/logout-all', {
-      method: 'POST',
-    })
-  },
-
   async getMe(): Promise<User> {
     return apiRequest<User>('/api/v1/auth/me', {
       method: 'GET',

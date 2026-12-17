@@ -5,6 +5,7 @@ import type { ReactElement } from 'react'
 import { AnswerDetails } from './chat/AnswerDetails'
 import { ServerStatusBanner } from './ServerStatusBanner'
 import { TryDemoButton } from './auth/TryDemoButton'
+import { UserMenu } from './auth/UserMenu'
 import { ApiError } from '../api/auth'
 import { AuthContext, type AuthContextType } from '../context/auth-context'
 import { formatCost, formatLatency } from '../lib/format'
@@ -23,7 +24,6 @@ function withProviders(ui: ReactElement, auth: Partial<AuthContextType> = {}) {
     register: vi.fn(),
     verifyOtp: vi.fn(),
     logout: vi.fn(),
-    logoutAll: vi.fn(),
     refetchUser: vi.fn(),
     ...auth,
   }
@@ -162,5 +162,31 @@ describe('ServerStatusBanner', () => {
     expect(button).toBeDisabled()
     fireEvent.click(button)
     expect(demoLogin).not.toHaveBeenCalled()
+  })
+})
+
+describe('UserMenu', () => {
+  it('offers a single sign-out that ends only this session', async () => {
+    const logout = vi.fn().mockResolvedValue(undefined)
+    withProviders(<UserMenu />, {
+      user: {
+        id: 'u1',
+        email: 'ana@example.com',
+        full_name: 'Ana Lee',
+        is_active: true,
+        is_verified: true,
+        role: 'user',
+        auth_provider: 'local',
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      isAuthenticated: true,
+      isVerified: true,
+      logout,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /account menu/i }))
+    expect(screen.queryByText(/all devices/i)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^sign out$/i }))
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1))
   })
 })

@@ -1,20 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  LogOut,
-  MonitorX,
-} from 'lucide-react'
+import { CheckCircle2, ChevronDown, Clock, LogOut } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
 import { cn } from '../../lib/utils'
 import { Alert } from '../ui/Alert'
 import { Button } from '../ui/Button'
 
 export function UserMenu() {
-  const { user, logout, logoutAll, isAuthBusy, isDemo } = useAuth()
+  const { user, logout, isAuthBusy, isDemo } = useAuth()
   const [isOpen, setIsOpen] = useState(false)
-  const [pendingAction, setPendingAction] = useState<'one' | 'all' | null>(null)
+  const [isSigningOut, setIsSigningOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -23,13 +17,13 @@ export function UserMenu() {
   useEffect(() => {
     if (!isOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pendingAction) {
+      if (e.key === 'Escape' && !isSigningOut) {
         setIsOpen(false)
         triggerRef.current?.focus()
       }
     }
     const onPointer = (e: PointerEvent) => {
-      if (!pendingAction && !rootRef.current?.contains(e.target as Node)) {
+      if (!isSigningOut && !rootRef.current?.contains(e.target as Node)) {
         setIsOpen(false)
       }
     }
@@ -39,18 +33,18 @@ export function UserMenu() {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('pointerdown', onPointer)
     }
-  }, [isOpen, pendingAction])
+  }, [isOpen, isSigningOut])
 
   if (!user) return null
 
   const displayName = user.full_name || user.email.split('@')[0] || user.email
 
-  const runSignOut = async (scope: 'one' | 'all') => {
-    if (pendingAction || isAuthBusy) return
-    setPendingAction(scope)
+  const runSignOut = async () => {
+    if (isSigningOut || isAuthBusy) return
+    setIsSigningOut(true)
     setLogoutError(null)
     try {
-      await (scope === 'all' ? logoutAll() : logout())
+      await logout()
       setIsOpen(false)
     } catch (err) {
       const detail = err instanceof Error ? `: ${err.message}` : ''
@@ -58,7 +52,7 @@ export function UserMenu() {
         `Failed to sign out on the server${detail}. Your session is still active. Please try again.`,
       )
     } finally {
-      setPendingAction(null)
+      setIsSigningOut(false)
     }
   }
 
@@ -140,30 +134,15 @@ export function UserMenu() {
               variant="ghost"
               size="sm"
               fullWidth
-              onClick={() => void runSignOut('one')}
-              disabled={pendingAction !== null || isAuthBusy}
-              loading={pendingAction === 'one'}
+              onClick={() => void runSignOut()}
+              disabled={isSigningOut || isAuthBusy}
+              loading={isSigningOut}
               loadingText="Signing out…"
               icon={<LogOut className="h-4 w-4" aria-hidden />}
               className="justify-start"
             >
               Sign out
             </Button>
-            {!isDemo && (
-              <Button
-                variant="ghost"
-                size="sm"
-                fullWidth
-                onClick={() => void runSignOut('all')}
-                disabled={pendingAction !== null || isAuthBusy}
-                loading={pendingAction === 'all'}
-                loadingText="Signing out everywhere…"
-                icon={<MonitorX className="h-4 w-4" aria-hidden />}
-                className="justify-start"
-              >
-                Sign out of all devices
-              </Button>
-            )}
           </div>
         </div>
       )}

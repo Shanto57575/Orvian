@@ -18,7 +18,6 @@ export interface AuthContextType {
   verifyOtp: (payload: { email: string; otp: string }) => Promise<void>
   demoLogin: () => Promise<void>
   logout: () => Promise<void>
-  logoutAll: () => Promise<void>
   refetchUser: () => Promise<void>
 }
 
