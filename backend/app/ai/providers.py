@@ -1,13 +1,15 @@
 """Chat-model provider chain built on LangChain, with ``.with_fallbacks()``.
 
-Providers are tried in ``LLM_PROVIDERS`` order (default: Gemini free tier -> Groq free tier ->
-OpenAI paid). A provider whose API key is missing is skipped. A call moves to the next
-provider on a *transient* failure (HTTP 429, a timeout/connection failure, or a 5xx) and on a
-failure that belongs to that provider alone: a rejected key (401/403) or a missing or retired
-model (404). Those are logged as errors, so falling back never hides them. Anything else, such
-as a 400 for a malformed request, is raised immediately: every provider would reject it.
+Providers are tried in ``LLM_PROVIDERS`` order (default: Anthropic Claude -> Gemini free tier
+-> Groq free tier -> OpenAI paid). A provider whose API key is missing is skipped. A call moves
+to the next provider on a *transient* failure (HTTP 429, a timeout/connection failure, or a
+5xx) and on a failure that belongs to that provider alone: a rejected key (401/403), a missing
+or retired model (404), or Anthropic's "credit balance is too low" (a 400 that only this
+account has). Those are logged as errors, so falling back never hides them. Anything else,
+such as a 400 for a malformed request, is raised immediately: every provider would reject it.
 
-Reaching OpenAI logs a warning, since it is the only paid provider in the chain.
+Reaching OpenAI logs a warning: it is the paid *last resort*. Anthropic is paid too, but it is
+the deliberate first choice, so answering from it is not an alarm.
 
 Only chat models fall back. Embeddings deliberately use a single model (see
 ``app.ai.embeddings``): vectors from different models are not comparable.
@@ -52,6 +54,11 @@ _TRANSIENT_NAME_HINTS = (
     "modelapierror",
 )
 _AUTH_NAME_HINTS = ("authentication", "permissiondenied")
+# Anthropic answers an exhausted prepaid balance with HTTP 400 and this text.
+_BILLING_TEXT_HINTS = ("credit balance is too low",)
+# Server-side refusal fallback: if Claude declines for policy reasons, Anthropic retries the
+# request on its default substitute model instead of returning an empty refusal.
+ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
 @dataclass(frozen=True)
@@ -135,8 +142,11 @@ def provider_config_failure_reason(exc: BaseException) -> str | None:
     if _is_auth_failure(exc):
         return "auth_failed"
     for err in _exception_chain(exc):
-        if _status_code(err) == 404:
+        status = _status_code(err)
+        if status == 404:
             return "model_unavailable"
+        if status == 400 and any(hint in str(err).lower() for hint in _BILLING_TEXT_HINTS):
+            return "billing_unavailable"
     return None
 
 
@@ -153,6 +163,7 @@ def _is_auth_failure(exc: BaseException) -> bool:
 def configured_providers(settings: Settings) -> list[ProviderConfig]:
     """Providers in fallback order, skipping any without an API key."""
     available = {
+        "anthropic": (settings.ANTHROPIC_API_KEY, settings.ANTHROPIC_MODEL),
         "gemini": (settings.GEMINI_API_KEY, settings.GEMINI_MODEL),
         "groq": (settings.GROQ_API_KEY, settings.GROQ_MODEL),
         "openai": (settings.OPENAI_API_KEY, settings.OPENAI_MODEL),
@@ -177,6 +188,24 @@ def build_chat_model(
     timeout = float(settings.LLM_TIMEOUT_SECONDS)
     retries = settings.LLM_MAX_RETRIES if last_in_chain else 0
     max_tokens = settings.LLM_MAX_OUTPUT_TOKENS
+    if config.name == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        # No temperature: current Claude models reject non-default sampling parameters, and
+        # thinking cannot be switched off; effort controls its depth instead.
+        # Keyword names are the model's field aliases, which is what its type stub accepts.
+        return ChatAnthropic(
+            model_name=config.model,
+            api_key=config.api_key,  # type: ignore[arg-type]
+            max_tokens_to_sample=settings.ANTHROPIC_MAX_OUTPUT_TOKENS,
+            timeout=timeout,
+            max_retries=retries,
+            thinking={"type": "adaptive"},
+            effort=settings.ANTHROPIC_EFFORT,
+            stop=None,
+            betas=[ANTHROPIC_FALLBACK_BETA],
+            model_kwargs={"fallbacks": "default"},
+        )
     if config.name == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -304,6 +333,23 @@ def to_langchain_messages(messages: Sequence[ChatMessage]) -> list[BaseMessage]:
 
 def _to_llm_response(result: _ProviderResult) -> LLMResponse:
     message = result.message
+    if message.response_metadata.get("stop_reason") == "refusal":
+        # Claude declined (even after any server-side fallback). Return no text and no tool
+        # calls, so the orchestrator abstains instead of using a partial answer.
+        logger.warning(
+            "llm.refusal provider=%s model=%s",
+            result.provider,
+            result.model,
+            extra={"provider": result.provider, "model": result.model},
+        )
+        usage_meta: Mapping[str, Any] = message.usage_metadata or {}
+        return LLMResponse(
+            content=None,
+            input_tokens=int(usage_meta.get("input_tokens", 0) or 0),
+            output_tokens=int(usage_meta.get("output_tokens", 0) or 0),
+            provider=result.provider,
+            model=result.model,
+        )
     calls = [
         ToolCallRequest(
             id=str(tc.get("id") or f"call_{index}"),
@@ -479,7 +525,7 @@ class FallbackChatClient:
                     raise LLMError("provider_error") from exc
                 log = (
                     logger.error
-                    if reason in ("auth_failed", "model_unavailable")
+                    if reason in ("auth_failed", "model_unavailable", "billing_unavailable")
                     else logger.warning
                 )
                 log(

@@ -80,7 +80,9 @@ variable names.
    | `CORS_ORIGINS` | JSON list: `["https://orviansi.vercel.app"]` |
    | `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_SAMESITE` | `true`, `lax` (cookies are first-party through the rewrite) |
    | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` | `2`, `3`: small pools per serverless instance; Neon's pooler multiplexes them |
-   | `LLM_PROVIDERS` | `gemini,groq,openai`. Providers without a key are skipped. |
+   | `LLM_PROVIDERS` | `anthropic,gemini,groq,openai`. Providers without a key are skipped. |
+   | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | Key from the Anthropic Console (billed from its credit balance); model `claude-opus-5-5`. When the balance runs out, chat falls back to the next provider. |
+   | `ANTHROPIC_EFFORT`, `ANTHROPIC_MAX_OUTPUT_TOKENS` | Optional. `medium` and `8000` by default. |
    | `GEMINI_API_KEY`, `GEMINI_MODEL` | Free key from Google AI Studio; model `gemini-3.5-flash-lite` |
    | `GROQ_API_KEY`, `GROQ_MODEL` | Free key from the Groq console; model `openai/gpt-oss-120b` |
    | `OPENAI_API_KEY`, `OPENAI_MODEL` | Paid last resort for chat, **and** required for embeddings |

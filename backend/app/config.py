@@ -22,7 +22,7 @@ DEFAULT_DEV_SECRET = "development-insecure-secret-key-32-bytes-minimum-length!"
 # production-like .env can never change test behaviour or leak real API keys into tests).
 IGNORE_ENV_FILE_VAR = "ORVIAN_IGNORE_ENV_FILE"
 
-KNOWN_LLM_PROVIDERS = ("gemini", "groq", "openai")
+KNOWN_LLM_PROVIDERS = ("anthropic", "gemini", "groq", "openai")
 
 
 def escape_alembic_url(url: str) -> str:
@@ -169,8 +169,16 @@ class Settings(BaseSettings):
 
     # AI Configuration
     # Chat providers are tried in LLM_PROVIDERS order (comma-separated, subset of
-    # gemini,groq,openai). A provider whose API key is missing is skipped.
-    LLM_PROVIDERS: str = "gemini,groq,openai"
+    # anthropic,gemini,groq,openai). A provider whose API key is missing is skipped.
+    LLM_PROVIDERS: str = "anthropic,gemini,groq,openai"
+    # Anthropic (Claude) is the primary provider when its key is set; billed per token.
+    ANTHROPIC_API_KEY: str | None = None
+    ANTHROPIC_MODEL: str = "claude-opus-5-5"
+    # Claude always thinks before answering; effort sets how much (and how many tokens).
+    ANTHROPIC_EFFORT: Literal["low", "medium", "high"] = "medium"
+    # Claude's output cap. Higher than LLM_MAX_OUTPUT_TOKENS because thinking counts toward
+    # it; it is a ceiling, not a charge.
+    ANTHROPIC_MAX_OUTPUT_TOKENS: int = Field(default=8000, ge=1024, le=32000)
     GEMINI_API_KEY: str | None = None
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     GROQ_API_KEY: str | None = None

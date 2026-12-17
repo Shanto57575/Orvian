@@ -58,7 +58,7 @@ flowchart LR
         respond --> E((end))
         abstain --> E
     end
-    agent --- LLM["Chat model fallback chain<br/>Gemini → Groq → OpenAI"]
+    agent --- LLM["Chat model fallback chain<br/>Claude → Gemini → Groq → OpenAI"]
     tools --- DB[("Neon Postgres<br/>read-only session")]
     tools --- VEC[("pgvector chunks<br/>one embedding model")]
 ```
@@ -125,13 +125,17 @@ usual; an earlier run of the same model measured p50 2.3 s / p95 3.9 s.
 
 ## Design choices
 
-- **Provider fallback chain (Gemini → Groq → OpenAI).** Free tiers rate-limit often. Each
-  provider is a LangChain chat model. Transient errors (429, timeout/connection, 5xx) and
-  provider-specific ones (bad key 401/403, retired model 404, logged at ERROR) move to the
-  next provider. A 400 is raised immediately: the request itself is wrong and another
-  provider would not fix it. When streaming, fallback is possible only until the first text
-  has been sent. OpenAI is the only paid provider, and reaching it logs
-  `llm.paid_provider_reached`. Providers without a key are skipped.
+- **Provider fallback chain (Claude → Gemini → Groq → OpenAI).** Claude (`claude-opus-5-5`,
+  adaptive thinking, configurable effort) answers first; the free tiers behind it rate-limit
+  often. Each provider is a LangChain chat model. Transient errors (429, timeout/connection,
+  5xx) and provider-specific ones (bad key 401/403, retired model 404, Anthropic's "credit
+  balance is too low" 400, logged at ERROR) move to the next provider. Any other 400 is raised
+  immediately: the request itself is wrong and another provider would not fix it. When
+  streaming, fallback is possible only until the first text has been sent. If Claude declines
+  a request, Anthropic's server-side fallback retries it on a substitute model; a refusal that
+  still stands becomes an abstention. Claude is billed per token by choice; OpenAI is the paid
+  last resort, and reaching it logs `llm.paid_provider_reached`. Providers without a key are
+  skipped.
 - **Exactly one embedding model** (`text-embedding-3-small`, 1536-d). Vectors from different
   models live in different spaces, so falling back to another embedder would silently return
   nonsense neighbours. If the key is missing, document search reports itself unavailable and

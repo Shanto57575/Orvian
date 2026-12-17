@@ -29,6 +29,7 @@ dependencies = [
     "langchain-groq>=1.2.1",
     "langgraph>=1.2.25",
     "redis>=5.2",
+    "langchain-anthropic>=1.9.1",
 ]
 
 [project.optional-dependencies]

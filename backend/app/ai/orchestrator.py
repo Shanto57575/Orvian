@@ -362,9 +362,16 @@ def unsupported_figures(
 
 
 def revision_messages(response: LLMResponse, figures: Sequence[str]) -> list[ChatMessage]:
-    """The rejected answer plus a request to rewrite it with tool figures only."""
+    """The rejected answer plus a request to rewrite it with tool figures only.
+
+    The answer is replayed as the provider's own message when there is one, so the history
+    only ever grows: Claude's thinking blocks are valid only in an unedited conversation.
+    """
+    rejected: ChatMessage = {"role": "assistant", "content": response.content or ""}
+    if response.provider_message is not None:
+        rejected["provider_message"] = response.provider_message
     return [
-        {"role": "assistant", "content": response.content or ""},
+        rejected,
         {"role": "user", "content": REVISION_REQUEST.format(figures=", ".join(figures))},
     ]
 
