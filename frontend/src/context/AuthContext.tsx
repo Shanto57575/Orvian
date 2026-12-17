@@ -56,13 +56,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
   })
 
-  const logoutAllMutation = useMutation({
-    mutationFn: authApi.logoutAll,
-    onSuccess: () => {
-      queryClient.setQueryData(['auth', 'me'], null)
-    },
-  })
-
   // Any sign-in or sign-out in flight. Other auth controls disable themselves meanwhile, so
   // two flows can never race (e.g. demo login finishing after a password login).
   const isAuthBusy =
@@ -70,8 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     demoLoginMutation.isPending ||
     registerMutation.isPending ||
     verifyOtpMutation.isPending ||
-    logoutMutation.isPending ||
-    logoutAllMutation.isPending
+    logoutMutation.isPending
 
   const login = useCallback(
     async (credentials: { email: string; password: string }) => {
@@ -108,11 +100,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await logoutAsync()
   }, [logoutAsync])
 
-  const { mutateAsync: logoutAllAsync } = logoutAllMutation
-  const logoutAll = useCallback(async () => {
-    await logoutAllAsync()
-  }, [logoutAllAsync])
-
   const refetchUser = useCallback(async () => {
     await refetch()
   }, [refetch])
@@ -130,7 +117,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       register,
       verifyOtp,
       logout,
-      logoutAll,
       refetchUser,
     }),
     [
@@ -142,7 +128,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       register,
       verifyOtp,
       logout,
-      logoutAll,
       refetchUser,
     ],
   )

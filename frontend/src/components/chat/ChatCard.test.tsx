@@ -46,7 +46,6 @@ function renderWithAuth(
           login: vi.fn(),
           demoLogin: vi.fn(),
           logout: vi.fn(),
-          logoutAll: vi.fn(),
           register: vi.fn(),
           verifyOtp: vi.fn(),
           refetchUser: vi.fn(),
