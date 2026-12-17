@@ -16,11 +16,13 @@ from app.ai.embeddings import (
     build_embedding_client,
 )
 from app.ai.llm import LLMError, LLMResponse
-from app.ai.orchestrator import ChatOutcome, record_usage
+from app.ai.orchestrator import ChatOutcome, record_usage, revision_messages
 from app.ai.pricing import chat_cost_usd, embedding_cost_usd
 from app.ai.providers import (
+    ANTHROPIC_FALLBACK_BETA,
     FallbackChatClient,
     ProviderConfig,
+    build_chat_model,
     build_fallback_client,
     configured_providers,
     provider_config_failure_reason,
@@ -36,6 +38,16 @@ class FakeHTTPError(Exception):
     def __init__(self, status_code: int) -> None:
         super().__init__(f"HTTP {status_code}")
         self.status_code = status_code
+
+
+class FakeCreditBalanceError(FakeHTTPError):
+    """Anthropic's answer when the prepaid credit balance is used up."""
+
+    def __init__(self) -> None:
+        super().__init__(400)
+        self.args = (
+            "Error code: 400 - Your credit balance is too low to access the Anthropic API.",
+        )
 
 
 class APITimeoutError(Exception):
@@ -100,6 +112,29 @@ def test_configured_providers_skips_missing_keys_and_keeps_order() -> None:
 def test_llm_providers_setting_can_pin_one_provider() -> None:
     settings = Settings(LLM_PROVIDERS="gemini", GEMINI_API_KEY="x", OPENAI_API_KEY="o")
     assert [p.name for p in configured_providers(settings)] == ["gemini"]
+
+
+def test_anthropic_is_first_choice_when_its_key_is_set() -> None:
+    settings = Settings(ANTHROPIC_API_KEY="a", GEMINI_API_KEY="g", OPENAI_API_KEY="o")
+    providers = configured_providers(settings)
+    assert [p.name for p in providers] == ["anthropic", "gemini", "openai"]
+    assert providers[0].model == "claude-opus-5-5"
+
+
+def test_anthropic_request_uses_adaptive_thinking_without_sampling_params() -> None:
+    settings = Settings(ANTHROPIC_API_KEY="a", ANTHROPIC_EFFORT="low")
+    config = configured_providers(settings)[0]
+    model = build_chat_model(config, settings)
+    payload = model._get_request_payload([HumanMessage(content="q")])  # type: ignore[attr-defined]
+    assert payload["model"] == "claude-opus-5-5"
+    assert payload["thinking"] == {"type": "adaptive"}
+    assert payload["output_config"]["effort"] == "low"
+    assert payload["max_tokens"] == settings.ANTHROPIC_MAX_OUTPUT_TOKENS
+    assert payload["fallbacks"] == "default"
+    assert payload["betas"] == [ANTHROPIC_FALLBACK_BETA]
+    # Current Claude models reject non-default sampling parameters with a 400.
+    assert "temperature" not in payload
+    assert "top_p" not in payload
 
 
 def test_no_keys_means_no_providers() -> None:
@@ -223,7 +258,47 @@ def test_provider_config_failure_reason() -> None:
     assert provider_config_failure_reason(FakeHTTPError(403)) == "auth_failed"
     assert provider_config_failure_reason(FakeHTTPError(404)) == "model_unavailable"
     assert provider_config_failure_reason(FakeHTTPError(400)) is None
+    assert provider_config_failure_reason(FakeCreditBalanceError()) == "billing_unavailable"
     assert provider_config_failure_reason(FakeHTTPError(429)) is None
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_exhausted_anthropic_credit_falls_back(streaming: bool) -> None:
+    """Running out of prepaid Claude credit must hand over to the next provider, not fail."""
+    anthropic = FakeChatModel(script=[FakeCreditBalanceError()])
+    gemini = FakeChatModel(script=[_answer("From Gemini.")])
+
+    async def on_text(text: str) -> None:
+        return None
+
+    response = await _client(("anthropic", anthropic), ("gemini", gemini)).complete(
+        MESSAGES, [], on_text=on_text if streaming else None
+    )
+    assert response.content == "From Gemini."
+    assert response.provider == "gemini"
+
+
+async def test_refusal_returns_no_text_or_tool_calls() -> None:
+    refused = AIMessage(
+        content="Partial",
+        tool_calls=[{"id": "c1", "name": "list_customers", "args": {}, "type": "tool_call"}],
+        response_metadata={"stop_reason": "refusal"},
+        usage_metadata={"input_tokens": 50, "output_tokens": 5, "total_tokens": 55},
+    )
+    client = _client(("anthropic", FakeChatModel(script=[refused])))
+    response = await client.complete(MESSAGES, [])
+    assert response.content is None
+    assert response.tool_calls == []
+    assert (response.input_tokens, response.output_tokens) == (50, 5)
+
+
+def test_rewrite_request_replays_the_native_answer() -> None:
+    """History only grows: the rejected answer is sent back as the provider's own message."""
+    native = AIMessage(content=[{"type": "text", "text": "Total 9,999.00 USD."}])
+    response = LLMResponse("Total 9,999.00 USD.", [], 10, 5, "anthropic", "m", native)
+    rejected, request = revision_messages(response, ["9,999.00"])
+    assert to_langchain_messages([rejected])[0] is native
+    assert request["role"] == "user"
 
 
 async def test_all_providers_unavailable_raises_llm_error() -> None:
@@ -330,6 +405,7 @@ def test_cost_is_estimated_even_for_free_tier_models() -> None:
     assert cost == pytest.approx(0.30 + 2.50)
     assert chat_cost_usd("unknown-model", 10, 10) is None
     assert embedding_cost_usd("text-embedding-3-small", 1_000_000) == pytest.approx(0.02)
+    assert chat_cost_usd("claude-opus-5-5", 1_000_000, 1_000_000) == pytest.approx(4.0 + 20.0)
 
 
 def test_record_usage_accumulates_cost_across_providers() -> None:

@@ -16,6 +16,10 @@ class ModelPrice:
 
 
 CHAT_MODEL_PRICES: dict[str, ModelPrice] = {
+    # Anthropic Claude (thinking tokens are billed as output tokens)
+    "claude-opus-5-5": ModelPrice(4.00, 20.00),
+    "claude-sonnet-5-5": ModelPrice(2.00, 10.00),
+    "claude-haiku-5-5": ModelPrice(0.10, 0.50),
     # Google Gemini (paid tier)
     "gemini-2.5-flash": ModelPrice(0.30, 2.50),
     "gemini-2.5-flash-lite": ModelPrice(0.10, 0.40),
