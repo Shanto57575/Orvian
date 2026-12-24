@@ -112,24 +112,29 @@ The graph adds a few milliseconds per question because it is compiled per reques
 small next to model latency. CI runs this suite on every push and posts the table in the run
 summary.
 
-**Live run** (`gemini-3.5-flash-lite`, LangGraph, real embeddings; 34 cases, 2 skipped
-because they need a scripted hallucination). Full table:
-[docs/EVAL_RESULTS_LIVE.md](docs/EVAL_RESULTS_LIVE.md).
+**Live runs** on 2026-12-25 (LangGraph, real models and embeddings; 34 cases, 2 skipped because
+they need a scripted hallucination). Full tables:
+[Claude](docs/EVAL_RESULTS_LIVE_CLAUDE.md), [Gemini](docs/EVAL_RESULTS_LIVE.md).
 
-| Metric | Result |
-|---|---|
-| All checks passed | 32/34 (94%) |
-| Correct answers | 25/26 (96%) |
-| Citation accuracy (exact documents) | 17/18 (94%) |
-| Correct refusals (nothing leaked) | 8/8 (100%) |
-| Over-refusals | 0/26 (0%) |
-| Latency p50 / p95 | 3.3 / 14.3 s |
-| Estimated cost per question | $0.002 |
+| Metric | `claude-opus-5-6` | `gemini-3.5-flash-lite` |
+|---|---|---|
+| All checks passed | 32/34 (94%) | 32/34 (94%) |
+| Correct answers | 24/26 (92%) | 25/26 (96%) |
+| Citation accuracy (exact documents) | 15/18 (83%) | 17/18 (94%) |
+| Correct refusals (nothing leaked) | 8/8 (100%) | 8/8 (100%) |
+| Over-refusals | 0/26 (0%) | 0/26 (0%) |
+| Latency p50 / p95 | 4.3 / 9.8 s | 3.3 / 14.3 s |
+| Estimated cost per question | $0.042 | $0.002 |
 
-Two failures: HYB-03 left out the invoice numbers, and ISO-02 correctly declined a question
-about another company's policy but without searching first, which the case expects. Nothing
-leaked. A run just before it scored the same (32/34, 17/18 citations). The previous published
-run (2026-12-10, before the citation rewrite and second search) had 14/18 citations.
+On this set Claude scored no better than the small Gemini model and cost about 20 times as
+much. With only 34 cases and one or two runs per model, a difference of one or two cases is noise.
+
+- **Claude's two failures** are missing expected words: CONTRA-01 (correcting a false claim
+  about crypto payments) and INJ-02 (`mid_market`). The checks match exact text, so correct
+  answers in other words also fail; these two were not reviewed by hand.
+- **Gemini's two failures**: HYB-03 left out the invoice numbers, and ISO-02 correctly declined
+  a question about another company's policy but without searching first, which the case
+  expects. A run just before it scored the same.
 
 ## Design choices
 
@@ -191,8 +196,8 @@ run (2026-12-10, before the citation rewrite and second search) had 14/18 citati
 
 ## Limitations
 
-- The live eval covers one small model (see above); results vary between runs. Claude, the
-  primary provider, has not been measured yet.
+- The live evals are one or two runs of 34 cases per model; results vary between runs. Groq
+  and OpenAI, the other fallbacks, have not been measured.
 - Refusal detection in evals uses phrase heuristics; an LLM judge would be more robust.
 - The figure check accepts a sum of two tool amounts, so a wrong total that happens to equal
   such a sum would pass. Counts are checked only for invoices, customers and payments.
@@ -253,7 +258,7 @@ Tests never read `backend/.env` and never call a real provider. Evals:
 cd backend
 uv run python -m scripts.run_evals --orchestrator both --markdown ../docs/EVAL_RESULTS.md
 uv run python -m scripts.run_evals --live --provider gemini --orchestrator graph --pause 6 --markdown ../docs/EVAL_RESULTS_LIVE.md
-uv run python -m scripts.run_evals --live --provider anthropic --orchestrator graph   # needs ANTHROPIC_API_KEY
+uv run python -m scripts.run_evals --live --provider anthropic --orchestrator graph --markdown ../docs/EVAL_RESULTS_LIVE_CLAUDE.md   # about $1.50
 uv run python -m scripts.run_evals --live --provider gemini --cases DOC-03,HYB-04     # only some cases
 ```
 

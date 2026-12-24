@@ -80,7 +80,8 @@ uv run python -m scripts.run_evals --live --provider gemini --cases DOC-03,HYB-0
 ```
 
 Results: [EVAL_RESULTS.md](EVAL_RESULTS.md) (deterministic) and
-[EVAL_RESULTS_LIVE.md](EVAL_RESULTS_LIVE.md) (live).
+[EVAL_RESULTS_LIVE.md](EVAL_RESULTS_LIVE.md) (live, Gemini) and
+[EVAL_RESULTS_LIVE_CLAUDE.md](EVAL_RESULTS_LIVE_CLAUDE.md) (live, Claude).
 
 ### Known Limitations & Trade-Offs
 - **Chunk Granularity**: Policy documents are chunked by `## Section` (~100–250 words). Very long multi-page tables in future corpora would benefit from table-aware splitting.
