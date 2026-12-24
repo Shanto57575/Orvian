@@ -93,7 +93,37 @@ describe('ChatCard AI Operations Analyst', () => {
     expect(screen.getByText('Sign in to ask questions')).toBeInTheDocument()
     const logInBtn = screen.getByRole('button', { name: /^log in$/i })
     fireEvent.click(logInBtn)
-    expect(onOpenAuth).toHaveBeenCalledTimes(1)
+    expect(onOpenAuth).toHaveBeenCalledExactlyOnceWith('login')
+  })
+
+  it.each([
+    ['signed out', null],
+    ['in the demo', { ...mockVerifiedUser, role: 'demo' as const }],
+  ])('offers a free account for your own data when %s', (_, user) => {
+    const onOpenAuth = vi.fn()
+    renderWithAuth(<ChatCard onOpenAuth={onOpenAuth} onOpenOtp={vi.fn()} />, {
+      user,
+      isAuthenticated: user !== null,
+      isVerified: user !== null,
+    })
+
+    expect(screen.getByText(/want to use your own data\?/i)).toHaveTextContent(
+      'Want to use your own data? Create a free account, add your company and import a CSV.',
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: /create a free account/i }),
+    )
+    expect(onOpenAuth).toHaveBeenCalledExactlyOnceWith('register')
+  })
+
+  it('does not offer a free account to a signed-in member', () => {
+    renderWithAuth(<ChatCard onOpenAuth={vi.fn()} onOpenOtp={vi.fn()} />, {
+      user: mockVerifiedUser,
+      isAuthenticated: true,
+      isVerified: true,
+    })
+
+    expect(screen.queryByText(/want to use your own data/i)).toBeNull()
   })
 
   it('displays email verification required banner when user is not verified', () => {

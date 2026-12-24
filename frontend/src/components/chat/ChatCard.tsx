@@ -54,7 +54,7 @@ const COMPANY_QUESTIONS = [
 const MAX_CHARS = 2000
 
 interface ChatCardProps {
-  onOpenAuth: () => void
+  onOpenAuth: (view: 'login' | 'register') => void
   onOpenOtp: () => void
 }
 
@@ -234,6 +234,21 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
         ? 'Create your company to start asking questions'
         : 'Ask about customer balances, invoices or policies…'
 
+  const ownDataHint = (
+    <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">
+      Want to use your own data?{' '}
+      <Button
+        variant="link"
+        onClick={() => onOpenAuth('register')}
+        disabled={isAuthBusy}
+        className="text-[13px]"
+      >
+        Create a free account
+      </Button>
+      , add your company and import a CSV.
+    </p>
+  )
+
   return (
     <div className="flex min-h-[min(780px,calc(100dvh-8rem))] flex-col rounded-2xl border border-line bg-surface shadow-card">
       {/* Header */}
@@ -361,13 +376,14 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
                 The demo account is read-only and holds synthetic invoices,
                 customers and policy documents.
               </p>
+              {ownDataHint}
             </div>
             <div className="flex shrink-0 flex-wrap items-start gap-2">
               <TryDemoButton />
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={onOpenAuth}
+                onClick={() => onOpenAuth('login')}
                 disabled={isAuthBusy}
                 icon={<LogIn className="h-3.5 w-3.5" aria-hidden />}
               >
@@ -405,11 +421,17 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
         )}
 
         {isDemo && messages.length === 0 && (
-          <p className="flex items-center gap-1.5 text-xs text-ink-muted">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
-            You are using the shared read-only demo account. All data is
-            synthetic.
-          </p>
+          <div>
+            <p className="flex items-center gap-1.5 text-xs text-ink-muted">
+              <ShieldCheck
+                className="h-3.5 w-3.5 text-emerald-600"
+                aria-hidden
+              />
+              You are using the shared read-only demo account. All data is
+              synthetic.
+            </p>
+            {ownDataHint}
+          </div>
         )}
 
         {isCompanyError && (
@@ -466,7 +488,7 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
                       // Signed out or unverified: take the user to the step that unlocks it.
                       if (canAsk) void handleSend(question)
                       else if (isAuthenticated) onOpenOtp()
-                      else onOpenAuth()
+                      else onOpenAuth('login')
                     }}
                     className="cursor-pointer group rounded-xl border border-line bg-canvas p-3.5 text-left text-[13px] leading-snug text-ink-soft transition-colors hover:border-brand-200 hover:bg-brand-50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:bg-canvas"
                   >

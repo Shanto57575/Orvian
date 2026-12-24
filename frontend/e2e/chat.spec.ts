@@ -232,6 +232,18 @@ test('demo visitors can see the policy documents but not change them', async ({
   await expect(dialog).toHaveCount(0)
 })
 
+test('a demo visitor can open sign-up to use their own data', async ({
+  page,
+}) => {
+  await mockApi(page, [])
+  await startDemo(page)
+
+  await page.getByRole('button', { name: 'Create a free account' }).click()
+  await expect(
+    page.getByRole('dialog').getByLabel('Confirm password'),
+  ).toBeVisible()
+})
+
 test('a new member creates a company, imports a file and deletes it', async ({
   page,
 }) => {

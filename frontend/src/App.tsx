@@ -193,7 +193,7 @@ function MainContent() {
           <section aria-label="Ask Orvian" className="min-w-0">
             <ChatCard
               key={user?.id ?? 'signed-out'}
-              onOpenAuth={() => setAuthView('login')}
+              onOpenAuth={setAuthView}
               onOpenOtp={openOtp}
             />
           </section>
