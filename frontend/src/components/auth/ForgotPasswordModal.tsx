@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { Mail, MailCheck, Send } from 'lucide-react'
 import { authApi } from '../../api/auth'
 import { Alert } from '../ui/Alert'
@@ -22,7 +22,7 @@ export function ForgotPasswordModal({
   const [error, setError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault()
     if (isSubmitting) return
     setError(null)

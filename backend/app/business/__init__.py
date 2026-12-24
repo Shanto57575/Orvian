@@ -1,1 +1,1 @@
-"""Read-only, account-scoped business data services over synthetic customer/invoice data."""
+"""Read-only, account-scoped business data services over customer and invoice data."""

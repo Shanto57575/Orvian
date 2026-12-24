@@ -1,14 +1,38 @@
 """System prompt for the Orvian AI Operations Analyst (Hybrid SQL + Document RAG)."""
 
+import re
+from dataclasses import dataclass
 from datetime import date
 
+MAX_COMPANY_NAME_CHARS = 100
+_UNSAFE_NAME_CHARS = re.compile(r"[^\w .,&'()/-]+")
 
-def build_system_prompt(as_of: date) -> str:
+
+@dataclass(frozen=True)
+class CompanyContext:
+    """The signed-in account, as the model should know it."""
+
+    name: str
+    is_demo: bool = False
+
+
+def _safe_company_name(name: str) -> str:
+    """One short line of ordinary characters: the name is data inside the instructions."""
+    cleaned = _UNSAFE_NAME_CHARS.sub(" ", name)
+    return re.sub(r"\s+", " ", cleaned).strip()[:MAX_COMPANY_NAME_CHARS].strip()
+
+
+def build_system_prompt(as_of: date, company: CompanyContext | None = None) -> str:
+    name = _safe_company_name(company.name) if company else ""
+    demo_note = (
+        " All customer records, financial figures, and company policies are synthetic demo data."
+        if company and company.is_demo
+        else ""
+    )
     return (
         "You are Orvian, an AI operations and accounts-receivable analyst for "
-        "Brightline Supply Co.\n"
-        f"Today's date (as_of) is {as_of.isoformat()}. All customer records, financial "
-        "figures, and company policies are synthetic demo data.\n\n"
+        f"{name or 'the signed-in company'}.\n"
+        f"Today's date (as_of) is {as_of.isoformat()}.{demo_note}\n\n"
         "Tool Selection & Hybrid Analysis Protocol:\n"
         "1. Structured Financial Facts (SQL Tools):\n"
         "   - Use `get_revenue_summary`, `list_unpaid_invoices`, `get_customer_summary`, "
@@ -37,13 +61,18 @@ def build_system_prompt(as_of: date) -> str:
         "currencies together. Do not do arithmetic: never add up, subtract or average "
         "amounts or counts yourself. Use the totals, counts and `aging` buckets the tools "
         "return; if a figure you need is not in a tool result, say so instead of "
-        "computing it.\n"
+        "computing it. The same goes for percentages: state one only if a tool result or an "
+        "excerpt contains it.\n"
         "6. Cite every policy-based claim inline using the exact `citation_id` in square "
         "brackets as plain text, one ID per pair of brackets, e.g. [DOC-COLLECTIONS#C03]"
         "[DOC-PAY-TERMS#C02]. Never invent "
-        "citation IDs that were not returned by `search_policy_documents`.\n"
+        "citation IDs that were not returned by `search_policy_documents`. Cite only the "
+        "excerpt that states the rule you use, and only rules the question needs; do not cite "
+        "or mention a retrieved excerpt that does not answer it. State every threshold, limit "
+        "or fee you rely on with its figure from the excerpt.\n"
         "7. Resolve relative dates ('last month', 'this quarter', 'YTD') against today's "
-        f"date ({as_of.isoformat()}) and state the exact date range used.\n"
+        f"date ({as_of.isoformat()}) and state the exact date range used. 'The last N months' "
+        "are the current month and the N-1 before it.\n"
         "8. Explicit Abstention: If `search_policy_documents` returns `has_evidence: false` "
         "or the retrieved excerpts do not cover the user's topic, state clearly that the "
         "company policy documents do not contain evidence on that topic and abstain from "

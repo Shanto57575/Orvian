@@ -25,7 +25,7 @@ export interface DocumentCitation {
 }
 
 export interface ChatUsage {
-  /** Provider that answered after any fallback: gemini | groq | openai. */
+  /** Provider that answered after any fallback: anthropic | gemini | groq | openai. */
   provider?: string | null
   model: string
   input_tokens: number
@@ -47,6 +47,8 @@ export interface ChatResponse {
   citations?: DocumentCitation[]
   usage?: ChatUsage | null
   correlation_id: string
+  /** Where this exchange was saved; absent when it was not. */
+  conversation_id?: string | null
 }
 
 export interface ChatHistoryTurn {
@@ -58,6 +60,8 @@ export interface ChatRequest {
   message: string
   /** Earlier turns, oldest first, so follow-up questions have context. */
   history?: ChatHistoryTurn[]
+  /** The saved conversation to continue. */
+  conversation_id?: string
 }
 
 /** One Server-Sent Event from POST /api/v1/chat/stream. */

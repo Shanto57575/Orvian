@@ -1,9 +1,10 @@
 """SQLAlchemy 2 database engine and session configuration for Neon PostgreSQL with pgvector."""
 
+import uuid
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import Connection, create_engine, event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -37,6 +38,8 @@ async_engine: AsyncEngine = create_async_engine(
         else {}
     ),
     echo=settings.DEBUG,
+    # SQL errors reach the logs; bound values (emails, questions, documents) must not.
+    hide_parameters=not settings.DEBUG,
 )
 
 AsyncSessionLocal = async_sessionmaker(
@@ -59,24 +62,47 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
             raise
 
 
-async def set_transaction_read_only(session: AsyncSession) -> None:
-    """Mark the current PostgreSQL transaction READ ONLY (must be its first statement).
+# Created by migration 0008. It can only read company tables, and row-level security shows it
+# only the rows of the company named in the ``app.account_id`` setting.
+READER_ROLE = "orvian_reader"
+_SCOPE_KEY = "account_id"
+_SET_SCOPE = text("SELECT set_config('app.account_id', :account_id, true)")
 
-    SQLite (used in unit tests) has no equivalent; callers stay read-only by construction.
+
+def _restrict_transaction(session: Session, _transaction: object, connection: Connection) -> None:
+    """Runs whenever the session starts a transaction, so none can be unrestricted."""
+    if connection.dialect.name != "postgresql":
+        return  # SQLite (unit tests) has no roles; queries still filter by account.
+    connection.execute(text("SET TRANSACTION READ ONLY"))
+    connection.execute(text(f"SET LOCAL ROLE {READER_ROLE}"))
+    connection.execute(_SET_SCOPE, {"account_id": session.info.get(_SCOPE_KEY, "")})
+
+
+def restrict_to_reader(session: AsyncSession) -> None:
+    """Make every transaction of ``session`` read-only and limited to one company's rows.
+
+    Until ``scope_to_account`` names the company, it sees no rows at all.
     """
-    if session.get_bind().dialect.name == "postgresql":
-        await session.execute(text("SET TRANSACTION READ ONLY"))
+    event.listen(session.sync_session, "after_begin", _restrict_transaction)
+
+
+async def scope_to_account(session: AsyncSession, account_id: uuid.UUID) -> None:
+    """Name the company whose rows a restricted session may read."""
+    session.info[_SCOPE_KEY] = str(account_id)
+    if session.get_bind().dialect.name == "postgresql" and session.in_transaction():
+        await session.execute(_SET_SCOPE, {"account_id": str(account_id)})
 
 
 async def get_read_only_db_session() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency yielding a separate session whose transaction is READ ONLY.
+    """FastAPI dependency yielding a separate, restricted session for AI-driven queries.
 
-    Used for AI-driven business queries: even a bug in a query builder cannot write data.
-    The transaction is always rolled back; nothing is ever committed.
+    PostgreSQL itself refuses writes and hides other companies' rows, so even a bug in a
+    query cannot change data or leak it. The caller names the company with
+    ``scope_to_account``. The transaction is always rolled back; nothing is ever committed.
     """
     async with AsyncSessionLocal() as session:
         try:
-            await set_transaction_read_only(session)
+            restrict_to_reader(session)
             yield session
         finally:
             await session.rollback()

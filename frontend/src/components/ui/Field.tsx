@@ -75,6 +75,28 @@ export function TextField({
   )
 }
 
+interface SelectFieldProps extends Omit<ComponentPropsWithRef<'select'>, 'id'> {
+  id: string
+  label: string
+}
+
+export function SelectField({
+  id,
+  label,
+  className,
+  ...select
+}: SelectFieldProps) {
+  return (
+    <FieldShell id={id} label={label}>
+      <select
+        id={id}
+        className={cn(INPUT, 'cursor-pointer px-3', className)}
+        {...select}
+      />
+    </FieldShell>
+  )
+}
+
 type PasswordFieldProps = Omit<TextFieldProps, 'type' | 'icon'>
 
 /** Password input with a show/hide toggle. The toggle never submits the form. */

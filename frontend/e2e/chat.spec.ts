@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockApi, type StreamEvent } from './mock-api'
+import { mockApi, newMember, type StreamEvent } from './mock-api'
 
 const overdueAnswer: StreamEvent[] = [
   { type: 'step', tool: 'list_unpaid_invoices' },
@@ -201,4 +201,62 @@ test('a failed answer shows one clear error with its request ID', async ({
   await expect(page.getByText(/req-e2e-err/)).toBeVisible()
   // The question box is usable again.
   await expect(page.getByLabel('Your question')).toBeEnabled()
+})
+
+test('a saved chat can be reopened and continued', async ({ page }) => {
+  const api = await mockApi(page, [followUp])
+  await startDemo(page)
+
+  await page.getByRole('button', { name: 'History' }).click()
+  await page.getByRole('button', { name: /^Which customers pay late/ }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('strong', { hasText: 'Kestrel' })).toBeVisible()
+
+  await page.getByLabel('Your question').fill('Summarize that')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  await expect(page.getByText(/^In short/)).toBeVisible()
+  expect(api.chatRequests[0]?.conversation_id).toBe('c-e2e')
+})
+
+test('demo visitors can see the policy documents but not change them', async ({
+  page,
+}) => {
+  await mockApi(page, [])
+  await startDemo(page)
+
+  await page.getByRole('button', { name: 'Documents' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Policy documents' })
+  await expect(dialog.getByText('Refund and Credit Policy')).toBeVisible()
+  await expect(dialog.getByLabel('Add a document')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+})
+
+test('a new member creates a company, imports a file and deletes it', async ({
+  page,
+}) => {
+  await mockApi(page, [], newMember)
+  await page.goto('/')
+  await expect(page.getByLabel('Your question')).toBeDisabled()
+  await page.getByLabel('Company name').fill('Northwind')
+  await page.getByRole('button', { name: 'Create company' }).click()
+
+  await page.getByRole('button', { name: 'Import CSV files' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Northwind' })
+  await dialog.getByLabel('Customers', { exact: true }).setInputFiles({
+    name: 'customers.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('customer_ref,name\nC-1,Acme\n'),
+  })
+  await dialog.getByRole('button', { name: 'Check files' }).click()
+  await expect(dialog.getByText('Customers: 1 new')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Import', exact: true }).click()
+  await expect(dialog.getByText('Imported.')).toBeVisible()
+  await expect(dialog.getByText('1 customer ·')).toBeVisible()
+
+  await dialog.getByRole('button', { name: /Delete my company/ }).click()
+  await dialog.getByLabel('Type Northwind to confirm').fill('Northwind')
+  await dialog.getByRole('button', { name: 'Delete company' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByLabel('Company name')).toBeVisible()
 })

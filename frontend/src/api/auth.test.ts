@@ -81,6 +81,22 @@ describe('apiRequest security headers', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
+  it('accepts an empty reply that is labelled as JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(null, {
+            status: 204,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    )
+    await expect(
+      apiRequest('/api/v1/documents/DOC-1', { method: 'DELETE' }),
+    ).resolves.toBeUndefined()
+  })
+
   it('does not loop when the CSRF retry also fails', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
       String(input).endsWith('/auth/me')

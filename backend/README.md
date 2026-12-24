@@ -22,7 +22,7 @@ FastAPI backend with SQLAlchemy 2, Alembic, psycopg 3, Neon PostgreSQL with pgve
    ```powershell
    uv run ruff check .
    uv run ruff format --check .
-   uv run mypy app tests
+   uv run mypy app scripts tests
    uv run pytest
    ```
 5. Run development server:

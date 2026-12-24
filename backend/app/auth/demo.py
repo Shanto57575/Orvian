@@ -11,7 +11,6 @@ Because many visitors share it, actions that would affect *other* visitors' sess
 (``logout-all``) are refused, and session listings show only the caller's own session.
 """
 
-import uuid
 from datetime import date
 
 from fastapi import HTTPException, status
@@ -48,21 +47,11 @@ async def get_demo_user(db: AsyncSession, email: str) -> User:
     return user
 
 
-async def business_as_of(
-    db: AsyncSession,
-    account_id: uuid.UUID,
-    today: date,
-    frozen: date | None,
-) -> date:
-    """The business "today" for ``account_id``.
+def business_as_of(account: Account, today: date, frozen: date | None) -> date:
+    """The business "today" for ``account``.
 
     Demo accounts hold a seeded snapshot, so when ``frozen`` (``DEMO_AS_OF_DATE``) is set
     they are answered as of that date; aging and "this month" then match the data. Other
     accounts always use the real date.
     """
-    if frozen is None:
-        return today
-    is_demo = (
-        await db.execute(select(Account.is_demo).where(Account.id == account_id))
-    ).scalar_one_or_none()
-    return frozen if is_demo else today
+    return frozen if frozen is not None and account.is_demo else today

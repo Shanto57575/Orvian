@@ -1,4 +1,4 @@
-/// <reference types="vitest" />
+/// <reference types="vitest/config" />
 import path from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
@@ -10,6 +10,21 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        // React changes far less often than the app: browsers keep it across deploys.
+        manualChunks: {
+          react: [
+            'react',
+            'react-dom',
+            'react-dom/client',
+            '@tanstack/react-query',
+          ],
+        },
+      },
     },
   },
   server: {

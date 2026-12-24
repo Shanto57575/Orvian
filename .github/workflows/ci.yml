@@ -13,6 +13,20 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    # A throwaway database for tests/test_postgres.py (migrations, row-level security).
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: orvian_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -36,9 +50,11 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Run Mypy Typecheck
-        run: uv run mypy app tests
+        run: uv run mypy app scripts tests
 
       - name: Run Pytest Tests
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@localhost:5432/orvian_test
         run: uv run pytest
 
       - name: Eval suite (deterministic replay, both orchestrators)

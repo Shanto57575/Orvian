@@ -31,6 +31,9 @@ threshold is written exactly as in the table above, and the section layout is fi
    - `DocumentRetrievalService` binds `account_id` at construction time from the authenticated user's session.
    - Queries filter `DocumentChunk.account_id == account_id` and `PolicyDocument.account_id == account_id` (enforced at the schema level by a composite foreign key).
    - Computes cosine distance (`<=>` via `pgvector` HNSW index on PostgreSQL) combined with a bounded lexical overlap boost (`[0.0, 0.18]`) for exact policy identifiers and domain terms, rejecting results above `RAG_MAX_COSINE_DISTANCE` (default `0.58`).
+   - The model writes the search query, and a few keywords can land further from the right section than the question itself. When its query finds nothing, the search runs once more with the user's own question in all categories.
+4. **Citation check (`app/ai/orchestrator.py`)**: an answer that states figures from a policy excerpt without citing it is sent back once to add the citation.
+5. **Uploads (`app/api/v1/documents.py`, `app/documents/upload.py`)**: account members can add, replace and delete `.md` and `.txt` documents (200 KB, 200 sections, 50 documents per account). A file may start with the same frontmatter as the seeded policies; otherwise title, category, version and date come from the form. The shared demo user can only read. Re-running `scripts.seed_documents` restores the five seeded policies and leaves uploads alone.
 
 ---
 
@@ -68,7 +71,12 @@ deliberately simple and is the first thing to replace with an LLM judge if neede
 uv run python -m scripts.run_evals --orchestrator both --markdown ../docs/EVAL_RESULTS.md
 
 # Live: one fixed model (Gemini), 6 s between cases for free-tier rate limits
-uv run python -m scripts.run_evals --live --provider gemini --orchestrator both     --pause 6 --markdown ../docs/EVAL_RESULTS_LIVE.md --output-json eval_live.json
+uv run python -m scripts.run_evals --live --provider gemini --orchestrator graph \
+    --pause 6 --markdown ../docs/EVAL_RESULTS_LIVE.md --output-json eval_live.json
+
+# Live with Claude (needs ANTHROPIC_API_KEY); --cases runs only some cases
+uv run python -m scripts.run_evals --live --provider anthropic --orchestrator graph
+uv run python -m scripts.run_evals --live --provider gemini --cases DOC-03,HYB-04
 ```
 
 Results: [EVAL_RESULTS.md](EVAL_RESULTS.md) (deterministic) and
@@ -76,4 +84,4 @@ Results: [EVAL_RESULTS.md](EVAL_RESULTS.md) (deterministic) and
 
 ### Known Limitations & Trade-Offs
 - **Chunk Granularity**: Policy documents are chunked by `## Section` (~100–250 words). Very long multi-page tables in future corpora would benefit from table-aware splitting.
-- **Grounding Guard Scope**: `looks_ungrounded` blocks any answer that cites monetary figures or invoice/customer IDs when no SQL tool succeeded, unless those exact figures appear in the retrieved policy excerpts or in the user's question (a model may repeat "a 10,000 USD refund" back). It does not perform full theorem-proving over arithmetic derived by the LLM; users can expand the `Tool Call` and `Verified Policy Citations` drawers in the UI to inspect the exact underlying database rows and policy excerpts.
+- **Grounding Guard Scope**: `looks_ungrounded` blocks any answer that cites monetary figures or invoice/customer IDs when no SQL tool succeeded, unless those exact figures appear in the retrieved policy excerpts or in the user's question (a model may repeat "a 10,000 USD refund" back). It does not perform full theorem-proving over arithmetic derived by the LLM; users can expand the `Tool Call` and `Verified Policy Citations` drawers in the UI to inspect the exact underlying database rows and policy excerpts. `app/ai/figures.py` then checks amounts, counts of invoices, customers and payments, days overdue and percentages against the tool results.

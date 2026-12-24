@@ -493,9 +493,8 @@ def main() -> None:
     )
     parser.add_argument("--dry-run", action="store_true", help="Generate and roll back.")
     args = parser.parse_args()
-    if sys.platform == "win32":
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    raise SystemExit(asyncio.run(_main(args)))
+    # psycopg's async mode cannot run on Windows' default (Proactor) event loop.
+    raise SystemExit(asyncio.run(_main(args), loop_factory=asyncio.SelectorEventLoop))
 
 
 if __name__ == "__main__":

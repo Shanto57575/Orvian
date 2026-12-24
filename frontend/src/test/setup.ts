@@ -38,3 +38,17 @@ global.fetch = vi.fn().mockImplementation((url: string | URL | Request) => {
     }),
   )
 })
+
+// Every supported browser has Blob.text(); jsdom does not.
+if (!('text' in Blob.prototype)) {
+  Object.defineProperty(Blob.prototype, 'text', {
+    value(this: Blob) {
+      return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(new Error('The file could not be read.'))
+        reader.readAsText(this)
+      })
+    },
+  })
+}

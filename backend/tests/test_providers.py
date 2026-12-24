@@ -118,7 +118,7 @@ def test_anthropic_is_first_choice_when_its_key_is_set() -> None:
     settings = Settings(ANTHROPIC_API_KEY="a", GEMINI_API_KEY="g", OPENAI_API_KEY="o")
     providers = configured_providers(settings)
     assert [p.name for p in providers] == ["anthropic", "gemini", "openai"]
-    assert providers[0].model == "claude-opus-5-5"
+    assert providers[0].model == "claude-opus-5-6"
 
 
 def test_anthropic_request_uses_adaptive_thinking_without_sampling_params() -> None:
@@ -126,7 +126,7 @@ def test_anthropic_request_uses_adaptive_thinking_without_sampling_params() -> N
     config = configured_providers(settings)[0]
     model = build_chat_model(config, settings)
     payload = model._get_request_payload([HumanMessage(content="q")])  # type: ignore[attr-defined]
-    assert payload["model"] == "claude-opus-5-5"
+    assert payload["model"] == "claude-opus-5-6"
     assert payload["thinking"] == {"type": "adaptive"}
     assert payload["output_config"]["effort"] == "low"
     assert payload["max_tokens"] == settings.ANTHROPIC_MAX_OUTPUT_TOKENS
@@ -296,7 +296,7 @@ def test_rewrite_request_replays_the_native_answer() -> None:
     """History only grows: the rejected answer is sent back as the provider's own message."""
     native = AIMessage(content=[{"type": "text", "text": "Total 9,999.00 USD."}])
     response = LLMResponse("Total 9,999.00 USD.", [], 10, 5, "anthropic", "m", native)
-    rejected, request = revision_messages(response, ["9,999.00"])
+    rejected, request = revision_messages(response, "Rewrite without 9,999.00.")
     assert to_langchain_messages([rejected])[0] is native
     assert request["role"] == "user"
 
@@ -405,7 +405,7 @@ def test_cost_is_estimated_even_for_free_tier_models() -> None:
     assert cost == pytest.approx(0.30 + 2.50)
     assert chat_cost_usd("unknown-model", 10, 10) is None
     assert embedding_cost_usd("text-embedding-3-small", 1_000_000) == pytest.approx(0.02)
-    assert chat_cost_usd("claude-opus-5-5", 1_000_000, 1_000_000) == pytest.approx(4.0 + 20.0)
+    assert chat_cost_usd("claude-opus-5-6", 1_000_000, 1_000_000) == pytest.approx(4.0 + 20.0)
 
 
 def test_record_usage_accumulates_cost_across_providers() -> None:

@@ -10,7 +10,7 @@ import {
 import type { ChatMessageItem } from '../../types/chat'
 import { Spinner } from '../ui/Spinner'
 import { AnswerDetails } from './AnswerDetails'
-import { AnswerMarkdown } from './AnswerMarkdown'
+import { AnswerMarkdown } from './LazyAnswerMarkdown'
 import { AnswerSources } from './AnswerSources'
 
 const BADGE =

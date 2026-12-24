@@ -1,0 +1,2 @@
+payment_ref,invoice_number,amount,paid_on,method
+PAY-001,INV-001,500.00,2026-01-28,bank_transfer

@@ -7,7 +7,7 @@ import {
 } from '../../lib/sources'
 import { formatDay } from '../../lib/format'
 import { cn } from '../../lib/utils'
-import { AnswerMarkdown } from './AnswerMarkdown'
+import { AnswerMarkdown } from './LazyAnswerMarkdown'
 import type { DocumentCitation } from '../../types/chat'
 
 interface AnswerSourcesProps {

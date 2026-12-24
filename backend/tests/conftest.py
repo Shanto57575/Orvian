@@ -1,11 +1,7 @@
 """Pytest fixtures for backend tests, including isolated in-memory database."""
 
 import asyncio
-import sys
-from collections.abc import AsyncGenerator
-
-if sys.platform == "win32":
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+from collections.abc import AsyncGenerator, Callable
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -20,9 +16,14 @@ from app.auth.email import set_outbox_session_factory, wait_outbox_delivery
 from app.db.session import Base, get_db_session, get_read_only_db_session
 from app.main import app
 
-# Disable slowapi rate limiting during tests
-if hasattr(app.state, "limiter"):
-    app.state.limiter.enabled = False
+# Rate limits are off except in the tests that exercise them.
+app.state.limiter.enabled = False
+
+
+def pytest_asyncio_loop_factories() -> dict[str, Callable[[], asyncio.AbstractEventLoop]]:
+    """psycopg cannot use Windows' default event loop; other systems use this one anyway."""
+    return {"selector": asyncio.SelectorEventLoop}
+
 
 # Isolated in-memory async SQLite engine for deterministic testing
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"

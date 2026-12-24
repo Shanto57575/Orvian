@@ -29,7 +29,7 @@ function withProviders(ui: ReactElement, auth: Partial<AuthContextType> = {}) {
   }
   return render(
     <QueryClientProvider client={client}>
-      <AuthContext.Provider value={value}>{ui}</AuthContext.Provider>
+      <AuthContext value={value}>{ui}</AuthContext>
     </QueryClientProvider>,
   )
 }

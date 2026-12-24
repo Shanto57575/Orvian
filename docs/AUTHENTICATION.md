@@ -41,7 +41,7 @@ Orvian requires an authentication system supporting:
   - **Google OAuth2 / OIDC**: `authlib` (the premier, actively maintained OAuth/OIDC client in the Python ecosystem).
   - **Sessions & Revocation**: Server-side session tokens stored in Neon PostgreSQL (`UserSession` table with expiry and revocation timestamp) set via `HttpOnly`, `Secure`, `SameSite=Lax` cookies.
   - **Email Verification & Password Reset**: Cryptographically signed timed tokens (`itsdangerous` or `PyJWT`) with dedicated database tracking.
-  - **Rate Limiting**: `slowapi` on auth endpoints.
+  - **Rate Limiting**: `limits` (the library `slowapi` and Flask-Limiter are built on) on auth endpoints.
 - **Pros**:
   - 100% self-contained in native Windows development without additional Docker containers or external SaaS vendor lock-in.
   - Direct integration with SQLAlchemy 2 async models and Neon PostgreSQL.
@@ -51,14 +51,25 @@ Orvian requires an authentication system supporting:
 
 ## Architectural Decision
 
-For Orvian:
-1. **Scaffolding / Setup (Current)**:
-   - Dependency selection configured in `pyproject.toml` for standard maintained libraries: `pwdlib[argon2]`, `authlib`, `pyjwt[crypto]`, `itsdangerous`, `slowapi`.
-   - Settings in `app/config.py` define auth secrets, token expiry durations, Google OAuth client credentials, and email delivery settings without hardcoding secrets.
-   - Zero application auth routes or fake authentication are scaffolded in this phase.
-2. **Phase 2 Implementation**:
-   - If self-contained native Windows development without third-party services is prioritized, implement **Option 3** (`authlib` + `pwdlib[argon2]` + database session revocation).
-   - If the team opts for a zero-boilerplate managed provider, **Clerk** / **Supabase Auth** can be wired seamlessly by exchanging the token dependency for JWKS verification.
+**Option 3** is implemented in `backend/app/auth/`: it runs locally without another service and
+keeps user data in our own database.
+
+| Concern | How |
+|---|---|
+| Passwords | Argon2id through `pwdlib` |
+| Email verification | Single-use 6-digit code; protected routes require a verified email |
+| Password reset | Single-use emailed link |
+| Google sign-in | `authlib` |
+| Sessions | Random token in an `HttpOnly` cookie; only its hash is stored (`user_sessions`), so a session can be revoked at once |
+| Account access | `users.account_id` scopes every business and document query; PostgreSQL row-level security enforces it again for the AI's queries (`docs/BUSINESS_DATA.md`) |
+
+## Rate limits
+
+`app/auth/limiter.py` counts requests per client IP and route with `limits`: sign-in,
+registration, code verification, password reset, Google sign-in, chat, uploads and company changes. A refused
+request gets 429 with `Retry-After`. Counters live in memory, or in Redis when
+`RATE_LIMIT_STORAGE_URI` is set; if Redis is unreachable, the instance counts in memory for
+30 seconds before trying again, so limits never switch off.
 
 ## CSRF protection
 
@@ -68,7 +79,7 @@ production), so both cookies are first-party.
 
 - **Signed double-submit token.** The CSRF cookie (`orvian_csrf`, readable by scripts) holds
   `HMAC-SHA256(AUTH_SECRET_KEY, session token)`. Every state-changing request on a cookie
-  session (`POST /chat`, `/auth/logout`, `/auth/logout-all`) must send the same value in
+  session (`POST /chat`, document upload and deletion, company creation, import and deletion, chat deletion, `/auth/logout`, `/auth/logout-all`) must send the same value in
   `X-CSRF-Token`. The server recomputes it from the session cookie, so a cookie planted by
   another origin never validates, and no extra state is stored.
 - **Cookie repair.** `GET /auth/me` re-issues the CSRF cookie when it is missing or was not

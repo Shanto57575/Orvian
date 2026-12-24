@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { LogIn, Mail } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
 import { Alert } from '../ui/Alert'
@@ -53,7 +53,7 @@ export function LoginForm({
 
   const busy = isSubmitting || isGoogleLoading || isAuthBusy
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault()
     if (busy) return
     setError(null)
@@ -85,7 +85,7 @@ export function LoginForm({
       <ModalHeader
         id={LOGIN_TITLE_ID}
         title="Sign in to Orvian"
-        description="Ask questions about your synthetic invoices, customers and policies."
+        description="Ask questions about your invoices, customers and policies."
       />
 
       {error && (

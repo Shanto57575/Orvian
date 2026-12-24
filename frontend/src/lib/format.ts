@@ -46,6 +46,14 @@ export function formatDay(iso: unknown): string {
   return Number.isNaN(date.getTime()) ? iso : DAY.format(date)
 }
 
+/** An API timestamp in the reader's own time zone: "Dec 25, 2026, 2:05 PM". */
+export function formatDateTime(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime())
+    ? iso
+    : date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+}
+
 /** "2026-11" -> "Nov 2026". */
 export function formatMonth(iso: unknown): string {
   if (typeof iso !== 'string') return '—'

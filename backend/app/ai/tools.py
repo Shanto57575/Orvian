@@ -38,7 +38,8 @@ from app.documents.service import (
 
 logger = logging.getLogger(__name__)
 
-CUSTOMER_REF_PATTERN = r"^[A-Za-z0-9-]{1,32}$"
+# Matches what the CSV import accepts (app/companies/csv_import.py).
+CUSTOMER_REF_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,31}$"
 MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 MAX_RAW_ARGUMENT_BYTES = 4096
 _MIN_DATE = date(2000, 1, 1)
@@ -129,7 +130,8 @@ class MonthlyTrendArgs(_ToolArgs):
     end_month: str | None = Field(
         default=None,
         pattern=MONTH_PATTERN,
-        description="Last month to include as YYYY-MM, or null for the current month.",
+        description="Last month to include as YYYY-MM. Leave null (the current month) unless "
+        "the user names a different end month.",
     )
 
 
@@ -251,7 +253,9 @@ TOOLS: Mapping[str, ToolSpec] = MappingProxyType(
             ),
             ToolSpec(
                 "get_monthly_trend",
-                "Month-by-month invoiced revenue and collected cash for the last N months.",
+                "Month-by-month invoiced revenue and collected cash for the last N months. "
+                "The current month counts as the last one, so 'the last 3 months' is "
+                "months=3 with end_month null.",
                 MonthlyTrendArgs,
                 _trend,
             ),

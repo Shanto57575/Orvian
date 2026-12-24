@@ -3,7 +3,7 @@ import {
   useRef,
   useEffect,
   useCallback,
-  type FormEvent,
+  type SubmitEvent,
   type ClipboardEvent,
   type KeyboardEvent,
   type ChangeEvent,
@@ -152,7 +152,7 @@ export function VerifyOtpModal({
     }
   }
 
-  const handleManualSubmit = (e: FormEvent) => {
+  const handleManualSubmit = (e: SubmitEvent) => {
     e.preventDefault()
     submitOtp(digits.join(''))
   }

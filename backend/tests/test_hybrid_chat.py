@@ -111,10 +111,10 @@ async def test_hybrid_sql_and_rag_chat_returns_verified_citations(
     app.dependency_overrides[get_llm_client] = lambda: scripted
 
     cookies, headers = _auth_headers(fix.token_a)
+    async_client.cookies.update(cookies)
     res = await async_client.post(
         "/api/v1/chat",
         json={"message": "Which overdue invoices violate our collections policy?"},
-        cookies=cookies,
         headers=headers,
     )
     assert res.status_code == 200
@@ -172,10 +172,10 @@ async def test_doc_only_chat_blocks_ungrounded_invoice_claims(
     app.dependency_overrides[get_llm_client] = lambda: scripted
 
     cookies, headers = _auth_headers(fix.token_a)
+    async_client.cookies.update(cookies)
     res = await async_client.post(
         "/api/v1/chat",
         json={"message": "What are our payment terms and how much does CUST-0001 owe?"},
-        cookies=cookies,
         headers=headers,
     )
     assert res.status_code == 200

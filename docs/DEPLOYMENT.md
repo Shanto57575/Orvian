@@ -22,9 +22,9 @@ in about 1 s instead of a minute after idle). Checked against Vercel's limits:
   timing signal). `FinishRequestWork` (`app/request_work.py`) keeps the invocation alive until
   they finish, since a serverless instance may be frozen once the response is sent.
 - **Rate limits**: in-memory counters are per instance. Set `RATE_LIMIT_STORAGE_URI` to a shared
-  Redis (Upstash free tier) to share them; without it each instance counts on its own.
-- **Startup**: no startup hooks; the database pool is created lazily. The Windows event-loop line
-  in `app/main.py` only runs on Windows.
+  Redis (Upstash free tier) to share them; without it each instance counts on its own. If Redis
+  is unreachable, the instance counts in memory for 30 seconds and tries again.
+- **Startup**: no startup hooks; the database pool is created lazily.
 
 ## Owner checklist
 
@@ -40,10 +40,12 @@ variable names.
    ```powershell
    $env:DATABASE_URL = "<pooled string>"
    $env:DIRECT_DATABASE_URL = "<direct string>"
-   uv run alembic current        # expect: 0006_invoice_disputes (head)
+   uv run alembic current        # expect: 0008_company_workspaces (head)
    uv run alembic upgrade head   # if not at head; migrations so far are additive
    ```
-   Do this **before** deploying code that reads new columns.
+   Do this **before** deploying. Without 0008 every question fails, because the database role
+   that limits the AI to one company (`orvian_reader`) does not exist yet. The runtime string
+   and the direct string must use the same database role, as Neon gives them.
 
 3. **Laptop terminal**, same shell: seed the synthetic company, the shared demo user and the
    policy documents. The seed scripts refuse `ENVIRONMENT=production`, so set `development` for
@@ -81,7 +83,7 @@ variable names.
    | `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_SAMESITE` | `true`, `lax` (cookies are first-party through the rewrite) |
    | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` | `2`, `3`: small pools per serverless instance; Neon's pooler multiplexes them |
    | `LLM_PROVIDERS` | `anthropic,gemini,groq,openai`. Providers without a key are skipped. |
-   | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | Key from the Anthropic Console (billed from its credit balance); model `claude-opus-5-5`. When the balance runs out, chat falls back to the next provider. |
+   | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | Key from the Anthropic Console (billed from its credit balance); model `claude-opus-5-6`. When the balance runs out, chat falls back to the next provider. |
    | `ANTHROPIC_EFFORT`, `ANTHROPIC_MAX_OUTPUT_TOKENS` | Optional. `medium` and `8000` by default. |
    | `GEMINI_API_KEY`, `GEMINI_MODEL` | Free key from Google AI Studio; model `gemini-3.5-flash-lite` |
    | `GROQ_API_KEY`, `GROQ_MODEL` | Free key from the Groq console; model `openai/gpt-oss-120b` |
@@ -101,7 +103,7 @@ variable names.
 
 7. **Laptop terminal**: confirm the live path (PowerShell).
    ```powershell
-   Invoke-RestMethod https://orviansi.vercel.app/api/v1/health   # expect status healthy
+   Invoke-RestMethod https://orviansi.vercel.app/api/v1/health   # expect status healthy, database ok
    # Demo login, then one question through the rewrite (expect status ok and a citation):
    $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
    Invoke-RestMethod -Method Post https://orviansi.vercel.app/api/v1/auth/demo-login -WebSession $s -Headers @{ 'X-Requested-With' = 'XMLHttpRequest' } | Out-Null
@@ -114,6 +116,14 @@ variable names.
 
 ## Operational notes
 
+- **Health**: `GET /api/v1/health` runs a query and answers 503 when the database is down; point
+  uptime monitors at it. `GET /api/v1/health/live` only says the process is up.
+- **Logs**: one JSON object per line in production (`LOG_LEVEL`, default `INFO`), with the
+  request's `correlation_id`. Questions, answers, documents and SQL values are not logged.
+- **Security headers**: the API sets them in `app/security_headers.py`, the site in
+  `frontend/vercel.json`. A new external script, font or API needs its origin added to the
+  Content-Security-Policy there.
+- **API docs** (`/docs`, `/openapi.json`) are off when `ENVIRONMENT=production`.
 - **Cold starts**: Vercel starts a new instance in seconds. Neon's free compute still suspends
   after 5 idle minutes; the first query after that takes a few seconds to connect.
 - **Cost**: reaching OpenAI for chat logs the warning `llm.paid_provider_reached`. Filter the

@@ -13,11 +13,11 @@ Build a reliable, secure, maintainable AI business data assistant. Use synthetic
   - `DATABASE_URL`: Neon pooled connection string for application runtime queries.
   - `DIRECT_DATABASE_URL`: Neon direct (unpooled) connection string for Alembic schema migrations.
 - **Frontend**: React 19, TypeScript (strict mode), Vite, Tailwind CSS v4, shadcn/ui, TanStack Query (`@tanstack/react-query`).
-- **Authentication Architecture (Planned for Post-Setup)**:
+- **Authentication Architecture** (implemented in `backend/app/auth/`, see `docs/AUTHENTICATION.md`):
   - Email/password registration and login, mandatory email verification, Google OAuth2, password reset, secure session management with server-side revocation, account-level authorization, and rate limiting.
-  - Evaluation of alternatives to maintenance-mode FastAPI Users: prefer proven maintained libraries or managed auth provider (e.g., Clerk or Supabase Auth, or Authlib + pwdlib[argon2] + PyJWT + DB sessions) over custom security protocols.
-- **AI & Retrieval (Planned for Post-Setup)**:
-  - Provider SDK for direct calls; LangChain integrations and LangGraph only for stateful multi-step flows.
+  - Built on maintained libraries (Authlib, pwdlib[argon2], `limits`) and database sessions; do not add custom security protocols.
+- **AI & Retrieval** (implemented in `backend/app/ai/` and `backend/app/documents/`):
+  - LangChain only as chat-model wrappers and LangGraph for the agent flow; tools, validation and grounding stay plain typed Python.
   - Document retrieval via pgvector and keyword hybrid search with source citations and explicit abstention.
 - **Quality & Testing**:
   - Backend: Ruff (lint & format), mypy (strict), pytest, pytest-asyncio.
@@ -26,7 +26,7 @@ Build a reliable, secure, maintainable AI business data assistant. Use synthetic
 - **Dependencies**: Use current stable, compatible dependencies. Always commit lockfiles (`backend/uv.lock`, `frontend/pnpm-lock.yaml`).
 
 ## Functional Boundaries
-- Users ask business questions about synthetic customer/invoice data and uploaded policy documents.
+- Users ask business questions about the demo's synthetic data, or about records and policy documents their own company imported.
 - AI accesses data only through explicit, validated, read-only tools; never allow model-generated arbitrary SQL.
 - Retrieval answers cite the underlying document and location; abstain when evidence is inadequate.
 - Never take real-world actions (email, changes to CRM, payments) without explicit confirmation.

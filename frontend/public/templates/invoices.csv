@@ -1,0 +1,2 @@
+invoice_number,customer_ref,issue_date,due_date,total,tax,status
+INV-001,C-001,2026-01-05,2026-02-04,1200.00,200.00,open

@@ -102,8 +102,8 @@ def _clear_auth_cookies(response: Response) -> None:
     "/register",
     response_model=MessageResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(limiter.limit("3/minute"))],
 )
-@limiter.limit("3/minute")
 async def register(
     request: Request,
     data: RegisterRequest,
@@ -117,8 +117,8 @@ async def register(
     "/verify-otp",
     response_model=AuthResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(limiter.limit("5/minute"))],
 )
-@limiter.limit("5/minute")
 async def verify_otp(
     request: Request,
     response: Response,
@@ -141,8 +141,9 @@ async def verify_otp(
     )
 
 
-@router.post("/resend-otp", response_model=MessageResponse)
-@limiter.limit("3/minute")
+@router.post(
+    "/resend-otp", response_model=MessageResponse, dependencies=[Depends(limiter.limit("3/minute"))]
+)
 async def resend_otp(
     request: Request,
     data: ResendOtpRequest,
@@ -156,8 +157,8 @@ async def resend_otp(
     "/login",
     response_model=AuthResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(limiter.limit("5/minute"))],
 )
-@limiter.limit("5/minute")
 async def login(
     request: Request,
     response: Response,
@@ -190,9 +191,11 @@ async def login(
     response_model=AuthResponse,
     status_code=status.HTTP_200_OK,
     # No request body, so without this a cross-site <form> could sign a visitor in.
-    dependencies=[Depends(require_script_request)],
+    dependencies=[
+        Depends(limiter.limit(settings.DEMO_LOGIN_RATE_LIMIT)),
+        Depends(require_script_request),
+    ],
 )
-@limiter.limit(settings.DEMO_LOGIN_RATE_LIMIT)
 async def demo_login(
     request: Request,
     response: Response,
@@ -269,7 +272,11 @@ async def logout_all(
     return MessageResponse(message="Successfully signed out of all devices.")
 
 
-@router.post("/verify-email", response_model=AuthResponse)
+@router.post(
+    "/verify-email",
+    response_model=AuthResponse,
+    dependencies=[Depends(limiter.limit("10/minute"))],
+)
 async def verify_email(
     request: Request,
     response: Response,
@@ -291,8 +298,11 @@ async def verify_email(
     )
 
 
-@router.post("/resend-verification", response_model=MessageResponse)
-@limiter.limit("3/minute")
+@router.post(
+    "/resend-verification",
+    response_model=MessageResponse,
+    dependencies=[Depends(limiter.limit("3/minute"))],
+)
 async def resend_verification(
     request: Request,
     data: ResendVerificationRequest,
@@ -303,8 +313,11 @@ async def resend_verification(
     return MessageResponse(message=message)
 
 
-@router.post("/forgot-password", response_model=MessageResponse)
-@limiter.limit("3/minute")
+@router.post(
+    "/forgot-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(limiter.limit("3/minute"))],
+)
 async def forgot_password(
     request: Request,
     data: ForgotPasswordRequest,
@@ -315,7 +328,11 @@ async def forgot_password(
     return MessageResponse(message=message)
 
 
-@router.post("/reset-password", response_model=MessageResponse)
+@router.post(
+    "/reset-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(limiter.limit("5/minute"))],
+)
 async def reset_password(
     data: ResetPasswordRequest,
     db: AsyncSession = Depends(get_db_session),
@@ -390,7 +407,7 @@ async def list_sessions(
     ]
 
 
-@router.get("/google/login")
+@router.get("/google/login", dependencies=[Depends(limiter.limit("20/minute"))])
 async def google_login() -> Response:
     """Initiate Google OAuth 2.0 PKCE flow."""
     if not is_google_oauth_configured():
@@ -432,7 +449,7 @@ async def google_login() -> Response:
     return response
 
 
-@router.get("/google/callback")
+@router.get("/google/callback", dependencies=[Depends(limiter.limit("20/minute"))])
 async def google_callback(
     request: Request,
     code: str | None = None,
