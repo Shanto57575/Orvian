@@ -3,7 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatCard } from './ChatCard'
 import { chatApi, ChatApiError } from '../../api/chat'
+import { companyApi } from '../../api/company'
 import { AuthContext } from '../../context/auth-context'
+import { demoCompany } from '../../test/fixtures'
 import type { User } from '../../types/auth'
 
 const mockVerifiedUser: User = {
@@ -33,9 +35,11 @@ function renderWithAuth(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  vi.spyOn(companyApi, 'get').mockResolvedValue(demoCompany)
+  client.setQueryData(['company', authValues.user?.id], demoCompany)
   return render(
     <QueryClientProvider client={client}>
-      <AuthContext.Provider
+      <AuthContext
         value={{
           user: authValues.user,
           isAuthenticated: authValues.isAuthenticated,
@@ -52,7 +56,7 @@ function renderWithAuth(
         }}
       >
         {ui}
-      </AuthContext.Provider>
+      </AuthContext>
     </QueryClientProvider>,
   )
 }
@@ -343,7 +347,7 @@ describe('ChatCard AI Operations Analyst', () => {
       expect(screen.getByText('Trend is positive.')).toBeInTheDocument()
     })
 
-    const clearBtn = screen.getByRole('button', { name: /clear chat/i })
+    const clearBtn = screen.getByRole('button', { name: /new chat/i })
     fireEvent.click(clearBtn)
 
     expect(screen.queryByText('Trend is positive.')).not.toBeInTheDocument()
@@ -372,12 +376,12 @@ describe('ChatCard AI Operations Analyst', () => {
     fireEvent.change(textarea, { target: { value: 'Slow question' } })
     fireEvent.click(screen.getByRole('button', { name: /send message/i }))
 
-    // While the answer is pending: input, Clear chat and Send are unavailable; Stop is shown.
+    // While the answer is pending: input, New chat and Send are unavailable; Stop is shown.
     const stopBtn = await screen.findByRole('button', {
       name: /stop answering/i,
     })
     expect(textarea).toBeDisabled()
-    expect(screen.getByRole('button', { name: /clear chat/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /new chat/i })).toBeDisabled()
     expect(
       screen.queryByRole('button', { name: /send message/i }),
     ).not.toBeInTheDocument()
@@ -390,7 +394,7 @@ describe('ChatCard AI Operations Analyst', () => {
     expect(seenSignal?.aborted).toBe(true)
     expect(screen.getByText('Stopped')).toBeInTheDocument()
     expect(screen.queryByText(/^Error$/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /clear chat/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /new chat/i })).toBeEnabled()
     expect(textarea).toBeEnabled()
   })
 

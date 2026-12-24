@@ -62,7 +62,12 @@ export async function apiFetch(
     }
   }
 
-  if (options.body && !headers.has('Content-Type')) {
+  // For FormData the browser sets the type itself, with the boundary the server needs.
+  if (
+    options.body &&
+    !(options.body instanceof FormData) &&
+    !headers.has('Content-Type')
+  ) {
     headers.set('Content-Type', 'application/json')
   }
 
@@ -123,6 +128,8 @@ export async function apiRequest<T>(
   retryOnCsrf = true,
 ): Promise<T> {
   const response = await apiFetch(endpoint, options, retryOnCsrf)
+  // The API labels its empty replies as JSON too, but there is nothing to parse.
+  if (response.status === 204) return undefined as T
   const contentType = response.headers.get('content-type')
   if (contentType && contentType.includes('application/json')) {
     return (await response.json()) as T

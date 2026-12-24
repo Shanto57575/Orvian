@@ -7,7 +7,7 @@ import { Modal } from './Modal'
 
 describe('PasswordField', () => {
   it('toggles between hidden and visible text without submitting the form', () => {
-    const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault())
+    const onSubmit = vi.fn((e: React.SubmitEvent) => e.preventDefault())
     function Harness() {
       const [value, setValue] = useState('s3cret-pass')
       return (

@@ -1,5 +1,6 @@
 """Request/response schemas for the AI operations analyst chat endpoint."""
 
+import uuid
 from datetime import date
 from typing import Any, Literal
 
@@ -25,6 +26,8 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     # Earlier turns, oldest first. The server keeps only the most recent few.
     history: list[ChatHistoryTurn] = Field(default_factory=list, max_length=20)
+    # The saved conversation to continue; omitted for a new one.
+    conversation_id: uuid.UUID | None = None
 
 
 class ToolCallTrace(BaseModel):
@@ -68,3 +71,5 @@ class ChatResponse(BaseModel):
     citations: list[DocumentCitation] = []
     usage: ChatUsage | None = None
     correlation_id: str
+    # Where the exchange was saved; None if it was not (see app/conversations/service.py).
+    conversation_id: uuid.UUID | None = None

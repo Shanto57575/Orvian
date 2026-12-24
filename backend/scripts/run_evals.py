@@ -15,6 +15,7 @@ import asyncio
 import json
 import sys
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -34,6 +35,7 @@ from app.config import get_settings
 from app.db.models import Account, Customer, DocumentChunk, Invoice, Payment, PolicyDocument
 from app.db.session import Base
 from app.documents.ingestion import ingest_policy_documents
+from app.evals.cases import EVAL_CASES, EvalCase
 from app.evals.report import render_markdown
 from app.evals.runner import EvalSuiteReport, run_evaluation_suite
 
@@ -279,6 +281,7 @@ async def _run_one(
     live_llm: LLMClient | None,
     max_cosine_distance: float,
     pause_seconds: float,
+    cases: Sequence[EvalCase] = EVAL_CASES,
 ) -> EvalSuiteReport:
     """Fresh in-memory database per orchestrator so runs cannot influence each other."""
     engine = create_async_engine(
@@ -301,6 +304,7 @@ async def _run_one(
                 max_cosine_distance=max_cosine_distance,
                 orchestrator=orchestrator,
                 pause_seconds=pause_seconds,
+                cases=cases,
             )
     finally:
         await engine.dispose()
@@ -310,6 +314,14 @@ async def _main(args: argparse.Namespace) -> int:
     settings = get_settings()
     live_llm: LLMClient | None = None
     embedder: EmbeddingClient
+
+    cases: Sequence[EvalCase] = EVAL_CASES
+    if args.cases:
+        wanted = {case_id.strip() for case_id in args.cases.split(",") if case_id.strip()}
+        cases = [case for case in EVAL_CASES if case.case_id in wanted]
+        if unknown := wanted - {case.case_id for case in cases}:
+            print(f"Error: unknown case IDs: {', '.join(sorted(unknown))}.", file=sys.stderr)
+            return 2
 
     if args.live:
         # Pin one provider so the numbers describe one fixed model (no fallback mid-run).
@@ -335,6 +347,7 @@ async def _main(args: argparse.Namespace) -> int:
             live_llm=live_llm,
             max_cosine_distance=settings.RAG_MAX_COSINE_DISTANCE,
             pause_seconds=pause,
+            cases=cases,
         )
         print(format_report_text(report))
         reports.append(report)
@@ -379,7 +392,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--provider",
-        choices=["gemini", "groq", "openai"],
+        choices=["anthropic", "gemini", "groq", "openai"],
         default="gemini",
         help="Provider for --live (one fixed model; no fallback during the run).",
     )
@@ -395,12 +408,15 @@ def main() -> None:
         default=None,
         help="Seconds between cases (default 4 in live mode, 0 otherwise).",
     )
+    parser.add_argument(
+        "--cases",
+        help="Comma-separated case IDs to run (default: all), e.g. HYB-04,GUARD-03.",
+    )
     parser.add_argument("--output-json", help="Optional file path to write JSON evaluation report.")
     parser.add_argument("--markdown", help="Optional file path to write a Markdown results table.")
     args = parser.parse_args()
-    if sys.platform == "win32":
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    raise SystemExit(asyncio.run(_main(args)))
+    # psycopg's async mode cannot run on Windows' default (Proactor) event loop.
+    raise SystemExit(asyncio.run(_main(args), loop_factory=asyncio.SelectorEventLoop))
 
 
 if __name__ == "__main__":

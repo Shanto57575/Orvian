@@ -16,12 +16,12 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Any, Literal
+from typing import Literal
 
+from app.ai.figures import states_uncited_policy_figures, unsupported_figures
 from app.ai.llm import ChatMessage, LLMClient, LLMResponse
 from app.ai.pricing import chat_cost_usd
-from app.ai.prompts import build_system_prompt
+from app.ai.prompts import CompanyContext, build_system_prompt
 from app.ai.streaming import AnswerStream, ChatEventSink
 from app.ai.tools import (
     DOCUMENT_RAG_TOOLS,
@@ -48,9 +48,7 @@ UNGROUNDED_ANSWER = (
     "Please rephrase the question, for example by naming a time period or customer."
 )
 EMPTY_ANSWER = "I wasn't able to produce an answer. Please try rephrasing your question."
-NO_ACCOUNT_ANSWER = (
-    "No business data is linked to your account yet, so there is nothing to analyze."
-)
+NO_ACCOUNT_ANSWER = "You have no company set up yet, so there is nothing to analyze."
 
 # Money-like figures: 1,234.56 | $120 | USD 120 | 120 USD
 _MONEY_PATTERN = re.compile(
@@ -259,110 +257,29 @@ def looks_ungrounded(answer: str, executions: Sequence[ToolExecution], question:
     return False
 
 
-# --- figure check -----------------------------------------------------------------------
-# A database lookup proves data was read, not that each amount in the answer came from it:
-# models also add up figures themselves and get them wrong. Every amount the answer states
-# must appear in this turn's tool results (or the question), or be the sum or difference of
-# two amounts that do. One rewrite is requested before the answer is withheld.
+# --- rewrite request ---------------------------------------------------------------------
+# Before an answer with unsupported figures is withheld, or one with an uncited policy rule is
+# accepted, the model is asked once to rewrite it (see ``app.ai.figures``).
 
 MAX_REVISIONS = 1
-_CURRENCY = r"(?:USD|EUR|GBP|AUD|CAD|NZD|SGD|INR|JPY|CHF)"
-# Amounts in an answer: $1,234 | USD 1,234.56 | 1,234.56 | 1,234 USD (not percentages).
-_ANSWER_AMOUNT_RE = re.compile(
-    rf"(?:[$€£]\s?|\b{_CURRENCY}\s?)(\d[\d,]*(?:\.\d+)?)"
-    r"|(\d[\d,]*\.\d{2})(?![\d%])"
-    rf"|(\d[\d,]*)(?=\s?{_CURRENCY}\b)"
-)
-_ANY_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
-_MONEY_TEXT_RE = re.compile(r"-?\d+\.\d{2}")
-_CENT = Decimal("0.01")
 
 REVISION_REQUEST = (
-    "Verification check (automated, not the user): your answer states these amounts, which "
+    "Verification check (automated, not the user): your answer states these figures, which "
     "do not appear in any tool result: {figures}. Rewrite the whole answer using only "
-    "amounts copied from tool results (totals, counts, aging buckets, invoice rows). Do not "
-    "add up or derive amounts yourself; call a tool if you need a total it did not return."
+    "figures copied from tool results (totals, counts, aging buckets, invoice rows). Do not "
+    "add up, count or derive figures yourself; call a tool if you need a total it did not "
+    "return."
+)
+CITATION_REQUEST = (
+    "Verification check (automated, not the user): your answer states a company policy rule "
+    "without citing it. Rewrite the whole answer and put the citation_id of the excerpt that "
+    "states each rule in square brackets right after it. Cite only excerpts that state a rule "
+    "you use."
 )
 
 
-def _to_cents(text: str) -> Decimal | None:
-    try:
-        return Decimal(text.replace(",", "").rstrip(".")).quantize(_CENT)
-    except InvalidOperation:
-        return None
-
-
-def _collect_numbers(value: Any, numbers: set[Decimal], money: set[Decimal]) -> None:
-    """Every number in a tool result; ``money`` gets the exact two-decimal amounts."""
-    if isinstance(value, bool) or value is None:
-        return
-    if isinstance(value, int | float):
-        if (amount := _to_cents(str(value))) is not None:
-            numbers.add(amount)
-    elif isinstance(value, str):
-        if _MONEY_TEXT_RE.fullmatch(value.strip()) and (amount := _to_cents(value)) is not None:
-            money.add(amount)
-        for token in _ANY_NUMBER_RE.findall(value):
-            if (amount := _to_cents(token)) is not None:
-                numbers.add(amount)
-        # Amounts written in text, e.g. a policy limit "15,000.00 USD" in an excerpt.
-        for match in _ANSWER_AMOUNT_RE.finditer(value):
-            token = next(group for group in match.groups() if group).rstrip(",.")
-            if (amount := _to_cents(token)) is not None:
-                money.add(amount)
-    elif isinstance(value, Mapping):
-        for item in value.values():
-            _collect_numbers(item, numbers, money)
-    elif isinstance(value, list | tuple):
-        for item in value:
-            _collect_numbers(item, numbers, money)
-
-
-def _amount_supported(
-    text: str, amount: Decimal, numbers: set[Decimal], money: set[Decimal]
-) -> bool:
-    if amount in numbers or amount in money:
-        return True
-    if "." not in text and any(
-        v.to_integral_value(ROUND_HALF_UP) == amount or v.to_integral_value() == amount
-        for v in money
-    ):
-        return True  # "125,125 USD" for 125,125.20: a rounded copy, not a new figure
-    # Sum or difference of two amounts the tools returned (e.g. "collected exceeded
-    # invoiced by ..."). Money only: counts and dates would let near-misses through.
-    return any((amount - v) in money or (v - amount) in money for v in money)
-
-
-def unsupported_figures(
-    answer: str, executions: Sequence[ToolExecution], question: str = ""
-) -> list[str]:
-    """Amounts in ``answer`` that no successful database lookup this turn supports.
-
-    Only applies when a database tool succeeded; answers without one are handled by
-    ``looks_ungrounded``.
-    """
-    if not any(ex.ok and ex.name in SQL_BUSINESS_TOOLS for ex in executions):
-        return []
-    numbers: set[Decimal] = set()
-    money: set[Decimal] = set()
-    for ex in executions:
-        if ex.ok:
-            _collect_numbers(ex.result, numbers, money)
-            _collect_numbers(ex.arguments, numbers, money)
-    _collect_numbers(question, numbers, money)
-    unsupported: list[str] = []
-    for match in _ANSWER_AMOUNT_RE.finditer(answer):
-        text = next(group for group in match.groups() if group).rstrip(",.")
-        amount = _to_cents(text)
-        if amount is None or amount == 0:
-            continue
-        if not _amount_supported(text, amount, numbers, money) and text not in unsupported:
-            unsupported.append(text)
-    return unsupported
-
-
-def revision_messages(response: LLMResponse, figures: Sequence[str]) -> list[ChatMessage]:
-    """The rejected answer plus a request to rewrite it with tool figures only.
+def revision_messages(response: LLMResponse, request: str) -> list[ChatMessage]:
+    """The rejected answer plus the request to rewrite it.
 
     The answer is replayed as the provider's own message when there is one, so the history
     only ever grows: Claude's thinking blocks are valid only in an unedited conversation.
@@ -370,23 +287,26 @@ def revision_messages(response: LLMResponse, figures: Sequence[str]) -> list[Cha
     rejected: ChatMessage = {"role": "assistant", "content": response.content or ""}
     if response.provider_message is not None:
         rejected["provider_message"] = response.provider_message
-    return [
-        rejected,
-        {"role": "user", "content": REVISION_REQUEST.format(figures=", ".join(figures))},
-    ]
+    return [rejected, {"role": "user", "content": request}]
 
 
-def figures_to_revise(
+def revision_request(
     response: LLMResponse, executions: Sequence[ToolExecution], question: str, revisions: int
-) -> list[str]:
-    """Unsupported amounts in a final answer, if a rewrite may still be requested."""
+) -> str | None:
+    """What a final answer must fix, if a rewrite may still be requested; else None."""
     if revisions >= MAX_REVISIONS or response.tool_calls:
-        return []
-    answer, _ = verify_and_extract_citations((response.content or "").strip(), executions)
-    figures = unsupported_figures(answer, executions, question)
-    if figures:
+        return None
+    answer, citations = verify_and_extract_citations((response.content or "").strip(), executions)
+    if looks_ungrounded(answer, executions, question):
+        return None  # withheld outright: it states records or amounts nothing returned
+    requests = []
+    if figures := unsupported_figures(answer, executions, question):
         logger.info("chat.figures_unsupported count=%d revision=%d", len(figures), revisions + 1)
-    return figures
+        requests.append(REVISION_REQUEST.format(figures=", ".join(figures)))
+    if not citations and states_uncited_policy_figures(answer, executions, question):
+        logger.info("chat.citation_missing revision=%d", revisions + 1)
+        requests.append(CITATION_REQUEST)
+    return "\n\n".join(requests) or None
 
 
 def available_tool_specs(document_service: DocumentRetrievalService | None) -> list[ToolSpec]:
@@ -414,10 +334,13 @@ def conversation_context(history: Sequence[Mapping[str, str]]) -> list[ChatMessa
 
 
 def initial_messages(
-    message: str, as_of: date, history: Sequence[Mapping[str, str]] = ()
+    message: str,
+    as_of: date,
+    history: Sequence[Mapping[str, str]] = (),
+    company: CompanyContext | None = None,
 ) -> list[ChatMessage]:
     return [
-        {"role": "system", "content": build_system_prompt(as_of)},
+        {"role": "system", "content": build_system_prompt(as_of, company)},
         *conversation_context(history),
         {"role": "user", "content": message},
     ]
@@ -486,11 +409,12 @@ async def run_chat(
     document_service: DocumentRetrievalService | None = None,
     max_input_tokens: int = 16000,
     history: Sequence[Mapping[str, str]] = (),
+    company: CompanyContext | None = None,
     events: ChatEventSink | None = None,
 ) -> ChatOutcome:
     """Run the bounded tool loop. ``LLMError`` from the client propagates to the caller."""
     tool_specs = available_tool_specs(document_service)
-    messages = initial_messages(message, as_of, history)
+    messages = initial_messages(message, as_of, history, company)
     outcome = ChatOutcome(answer="", status="ok")
     stream = AnswerStream(events)
     revisions = 0
@@ -502,10 +426,10 @@ async def run_chat(
         response = await complete_turn(llm, messages, tool_specs, stream, outcome.tool_calls)
         record_usage(outcome, response)
 
-        if figures := figures_to_revise(response, outcome.tool_calls, message, revisions):
+        if request := revision_request(response, outcome.tool_calls, message, revisions):
             revisions += 1
             await stream.discard()
-            messages.extend(revision_messages(response, figures))
+            messages.extend(revision_messages(response, request))
             continue
 
         if not response.tool_calls:

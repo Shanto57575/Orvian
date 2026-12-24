@@ -37,12 +37,13 @@ from app.ai.orchestrator import (
     complete_turn,
     evaluate_final_answer,
     exceeds_limits,
-    figures_to_revise,
     initial_messages,
     record_usage,
     revision_messages,
+    revision_request,
     tool_result_message,
 )
+from app.ai.prompts import CompanyContext
 from app.ai.streaming import AnswerStream, ChatEventSink
 from app.ai.tools import ToolExecution, execute_tool
 from app.business.service import BusinessDataService
@@ -58,7 +59,7 @@ class ChatGraphState(TypedDict):
     last_response: LLMResponse | None
     iterations: int
     question: str
-    revisions: int  # rewrites requested because the answer stated unsupported amounts
+    revisions: int  # rewrites requested (unsupported figures or a missing citation)
     usage: ChatOutcome  # token/provider/cost accumulator (answer fields unused here)
     status: ChatStatus | Literal["revise"] | None
     answer: str
@@ -129,13 +130,13 @@ def build_chat_graph(
     async def verify(state: ChatGraphState) -> dict[str, Any]:
         response = state["last_response"]
         assert response is not None
-        figures = figures_to_revise(
+        request = revision_request(
             response, state["executions"], state["question"], state["revisions"]
         )
-        if figures:
+        if request:
             await answer_stream.discard()
             return {
-                "messages": [*state["messages"], *revision_messages(response, figures)],
+                "messages": [*state["messages"], *revision_messages(response, request)],
                 "revisions": state["revisions"] + 1,
                 "status": "revise",
             }
@@ -196,6 +197,7 @@ async def run_chat_graph(
     document_service: DocumentRetrievalService | None = None,
     max_input_tokens: int = 16000,
     history: Sequence[Mapping[str, str]] = (),
+    company: CompanyContext | None = None,
     events: ChatEventSink | None = None,
 ) -> ChatOutcome:
     """Same contract as ``run_chat``; ``LLMError`` from the client propagates."""
@@ -209,7 +211,7 @@ async def run_chat_graph(
     )
     usage = ChatOutcome(answer="", status="ok")
     initial: ChatGraphState = {
-        "messages": initial_messages(message, as_of, history),
+        "messages": initial_messages(message, as_of, history, company),
         "executions": [],
         "last_response": None,
         "iterations": 0,

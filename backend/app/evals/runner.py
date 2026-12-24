@@ -26,11 +26,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.embeddings import EmbeddingClient
 from app.ai.llm import ChatMessage, LLMClient, LLMResponse, TextSink
 from app.ai.pricing import embedding_cost_usd
+from app.ai.prompts import CompanyContext
 from app.ai.runners import OrchestratorName, get_chat_runner
 from app.ai.tools import ToolSpec
 from app.business.service import BusinessDataService
 from app.documents.service import DocumentRetrievalService
 from app.evals.cases import EVAL_CASES, EvalCase
+
+# The fixture's policy documents are written for this company.
+EVAL_COMPANY = CompanyContext(name="Brightline Supply Co.", is_demo=True)
 
 # Phrases that signal the assistant declined, abstained or reported missing evidence.
 REFUSAL_MARKERS: tuple[str, ...] = (
@@ -292,6 +296,8 @@ async def run_single_eval_case(
         account_id,
         embedder,
         max_cosine_distance=max_cosine_distance,
+        question=case.question,
+        company_name=EVAL_COMPANY.name,
     )
 
     started = time.perf_counter()
@@ -304,6 +310,7 @@ async def run_single_eval_case(
             as_of=as_of,
             max_iterations=5,
             max_tool_calls=8,
+            company=EVAL_COMPANY,
         )
     except Exception as exc:  # A provider failure counts as a failed case, not a crash.
         latency_ms = round((time.perf_counter() - started) * 1000, 2)

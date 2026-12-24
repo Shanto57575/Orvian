@@ -1,18 +1,33 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
+  Building2,
+  FileText,
+  History,
   KeyRound,
   LogIn,
   MessageSquareText,
-  RotateCcw,
+  Plus,
   ShieldCheck,
   Square,
 } from 'lucide-react'
 import { chatApi, ChatApiError } from '../../api/chat'
 import { useAuth } from '../../context/useAuth'
+import { useCompany } from '../../context/useCompany'
 import { cn } from '../../lib/utils'
-import type { ChatHistoryTurn, ChatMessageItem } from '../../types/chat'
+import { formatDateTime } from '../../lib/format'
+import {
+  answerMessage,
+  fromSavedMessage,
+  recentHistory,
+} from '../../lib/chat-messages'
+import type { ChatMessageItem } from '../../types/chat'
+import type { ConversationDetail } from '../../types/conversations'
 import { TryDemoButton } from '../auth/TryDemoButton'
+import { CompanyDialog } from '../company/CompanyDialog'
+import { CreateCompany } from '../company/CreateCompany'
+import { DocumentsDialog } from '../documents/DocumentsDialog'
+import { Alert } from '../ui/Alert'
 import { Button } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
 import {
@@ -20,12 +35,20 @@ import {
   LiveAnswer,
   type LiveAnswerState,
 } from './AssistantMessage'
+import { HistoryDialog } from './HistoryDialog'
 
-const SUGGESTED_QUESTIONS = [
+const DEMO_QUESTIONS = [
   'What was invoiced revenue and collected cash in September 2026?',
   'Which invoices are currently overdue and by how many days?',
   'Which overdue invoices breach company collections policy and what tier applies?',
   'What is our policy on accepting cryptocurrency for pet insurance claims?',
+]
+
+const COMPANY_QUESTIONS = [
+  'Which invoices are overdue and by how many days?',
+  'What did we invoice and collect in each of the last 6 months?',
+  'Which unpaid invoices are the largest?',
+  'What do our policy documents say about late payments?',
 ]
 
 const MAX_CHARS = 2000
@@ -39,29 +62,6 @@ function newId(offset = 0): string {
   return typeof crypto !== 'undefined' && crypto.randomUUID
     ? crypto.randomUUID()
     : String(Date.now() + offset)
-}
-
-// Earlier exchanges sent with a question so follow-ups ("summarize that") have context.
-// The server keeps only the most recent few and trims long answers further.
-const HISTORY_MESSAGES = 6
-const HISTORY_CHARS = 4000
-
-function recentHistory(messages: ChatMessageItem[]): ChatHistoryTurn[] {
-  const turns: ChatHistoryTurn[] = []
-  messages.forEach((msg, index) => {
-    const answer = messages[index + 1]
-    const answered =
-      msg.role === 'user' &&
-      answer?.role === 'assistant' &&
-      answer.status !== 'error' &&
-      answer.status !== 'stopped'
-    if (!answered) return
-    turns.push(
-      { role: 'user', content: msg.content.slice(0, HISTORY_CHARS) },
-      { role: 'assistant', content: answer.content.slice(0, HISTORY_CHARS) },
-    )
-  })
-  return turns.slice(-HISTORY_MESSAGES)
 }
 
 function nowLabel(): string {
@@ -82,12 +82,26 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
   const [messages, setMessages] = useState<ChatMessageItem[]>([])
   const [inputValue, setInputValue] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [conversationId, setConversationId] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<
+    'history' | 'documents' | 'company' | null
+  >(null)
   const [live, setLive] = useState<LiveAnswerState | null>(null)
 
   const conversationRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const abortRef = useRef<AbortController | null>(null)
-  const canAsk = isAuthenticated && isVerified
+  const {
+    company,
+    data: companyStatus,
+    isLoading: isCompanyLoading,
+    isLoadingError: isCompanyError,
+    refetch: refetchCompany,
+  } = useCompany()
+  const isReady = isAuthenticated && isVerified
+  const needsCompany = isReady && company === null
+  const canAsk = isReady && !needsCompany
+  const ownCompany = company?.can_manage ? company : null
 
   // Bring the latest question to the top of the screen so its answer reads downward from
   // there, rather than jumping to the end of a long answer.
@@ -110,6 +124,26 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
   // Leaving (sign-out, account switch) abandons any question still in flight.
   useEffect(() => () => abortRef.current?.abort(), [])
 
+  // Fetch the Markdown renderer once a question is possible, so answers never wait for it.
+  useEffect(() => {
+    if (canAsk) void import('./AnswerMarkdown').catch(() => undefined)
+  }, [canAsk])
+
+  const startNewChat = () => {
+    setMessages([])
+    setConversationId(null)
+  }
+
+  const openConversation = (conversation: ConversationDetail) => {
+    setMessages(
+      conversation.messages.map((message) =>
+        fromSavedMessage(message, formatDateTime(message.created_at)),
+      ),
+    )
+    setConversationId(conversation.id)
+    setDialog(null)
+  }
+
   const handleSend = async (messageText?: string) => {
     const textToSend = (messageText ?? inputValue).trim()
     if (!textToSend || isLoading || !canAsk) return
@@ -128,7 +162,11 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
 
     try {
       const response = await chatApi.streamMessage(
-        { message: textToSend, history },
+        {
+          message: textToSend,
+          history,
+          ...(conversationId && { conversation_id: conversationId }),
+        },
         {
           onStep: (tool) =>
             setLive(
@@ -142,19 +180,9 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
       )
       setMessages((prev) => [
         ...prev,
-        {
-          id: newId(1),
-          role: 'assistant',
-          content: response.answer,
-          status: response.status,
-          as_of: response.as_of,
-          tool_calls: response.tool_calls,
-          citations: response.citations ?? [],
-          usage: response.usage,
-          correlation_id: response.correlation_id,
-          timestamp: nowLabel(),
-        },
+        answerMessage(newId(1), response, nowLabel()),
       ])
+      setConversationId(response.conversation_id ?? null)
     } catch (err: unknown) {
       const chatErr =
         err instanceof ChatApiError
@@ -202,7 +230,9 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
     ? 'Try the demo or sign in to ask a question'
     : !isVerified
       ? 'Verify your email to start asking questions'
-      : 'Ask about customer balances, invoices or policies…'
+      : needsCompany
+        ? 'Create your company to start asking questions'
+        : 'Ask about customer balances, invoices or policies…'
 
   return (
     <div className="flex min-h-[min(780px,calc(100dvh-8rem))] flex-col rounded-2xl border border-line bg-surface shadow-card">
@@ -219,23 +249,90 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
             </p>
           </div>
         </div>
-        {messages.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setMessages([])}
-            disabled={isLoading}
-            title={
-              isLoading
-                ? 'Wait for the answer or stop it first'
-                : 'Remove all messages from this conversation'
-            }
-            icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden />}
-          >
-            Clear chat
-          </Button>
+        {canAsk && (
+          <div className="flex shrink-0 items-center gap-1">
+            {messages.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={startNewChat}
+                disabled={isLoading}
+                title={
+                  isLoading
+                    ? 'Wait for the answer or stop it first'
+                    : 'Start a new conversation'
+                }
+                aria-label="New chat"
+                className="px-2.5 sm:px-3"
+                icon={<Plus className="h-4 w-4" aria-hidden />}
+              >
+                <span className="hidden sm:inline">New chat</span>
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setDialog('history')}
+              disabled={isLoading}
+              title="Your saved chats"
+              aria-label="History"
+              className="px-2.5 sm:px-3"
+              icon={<History className="h-4 w-4" aria-hidden />}
+            >
+              <span className="hidden sm:inline">History</span>
+            </Button>
+            {ownCompany && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setDialog('company')}
+                title="Import records or delete your company"
+                aria-label="Company"
+                className="px-2.5 sm:px-3"
+                icon={<Building2 className="h-4 w-4" aria-hidden />}
+              >
+                <span className="hidden sm:inline">Company</span>
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setDialog('documents')}
+              title="The policy documents answers can cite"
+              aria-label="Documents"
+              className="px-2.5 sm:px-3"
+              icon={<FileText className="h-4 w-4" aria-hidden />}
+            >
+              <span className="hidden sm:inline">Documents</span>
+            </Button>
+          </div>
         )}
       </div>
+
+      {dialog === 'history' && (
+        <HistoryDialog
+          isDemo={isDemo}
+          onClose={() => setDialog(null)}
+          onOpenConversation={openConversation}
+          onDeleted={(id) => {
+            if (id === conversationId) startNewChat()
+          }}
+        />
+      )}
+      {dialog === 'documents' && (
+        <DocumentsDialog onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'company' && ownCompany && (
+        <CompanyDialog
+          company={ownCompany}
+          onClose={() => setDialog(null)}
+          onDeleted={() => {
+            abortRef.current?.abort()
+            startNewChat()
+            setDialog(null)
+          }}
+        />
+      )}
 
       {/* Conversation */}
       <div
@@ -244,13 +341,13 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
         aria-live="polite"
         aria-busy={isLoading}
       >
-        {isAuthLoading && (
+        {(isAuthLoading || isCompanyLoading) && (
           <div
             role="status"
             className="flex items-center gap-2.5 rounded-xl bg-sand/70 px-4 py-3 text-sm text-ink-muted"
           >
             <Spinner className="text-brand-600" />
-            Checking your session…
+            {isAuthLoading ? 'Checking your session…' : 'Loading your company…'}
           </div>
         )}
 
@@ -315,7 +412,41 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
           </p>
         )}
 
-        {messages.length === 0 && (
+        {isCompanyError && (
+          <Alert tone="error">
+            Could not load your company.{' '}
+            <Button variant="link" onClick={() => void refetchCompany()}>
+              Try again
+            </Button>
+          </Alert>
+        )}
+
+        {needsCompany && companyStatus && (
+          <CreateCompany currencies={companyStatus.currencies} />
+        )}
+
+        {ownCompany && ownCompany.invoices === 0 && messages.length === 0 && (
+          <div className="flex flex-col gap-3 rounded-2xl border border-brand-100 bg-brand-50 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div>
+              <p className="text-[15px] font-semibold text-ink">
+                Import your records
+              </p>
+              <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
+                {ownCompany.name} has no invoices yet, so there is nothing to
+                ask about.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => setDialog('company')}
+              className="shrink-0 self-start sm:self-auto"
+            >
+              Import CSV files
+            </Button>
+          </div>
+        )}
+
+        {messages.length === 0 && !needsCompany && !isCompanyLoading && (
           <div className="mx-auto max-w-2xl pt-2">
             <h3 className="text-lg font-bold tracking-tight text-ink">
               Ask business questions
@@ -325,22 +456,24 @@ export function ChatCard({ onOpenAuth, onOpenOtp }: ChatCardProps) {
               policy excerpts. No model-generated SQL is ever executed.
             </p>
             <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {SUGGESTED_QUESTIONS.map((question) => (
-                <button
-                  key={question}
-                  type="button"
-                  disabled={isLoading || isAuthLoading}
-                  onClick={() => {
-                    // Signed out or unverified: take the user to the step that unlocks it.
-                    if (canAsk) void handleSend(question)
-                    else if (isAuthenticated) onOpenOtp()
-                    else onOpenAuth()
-                  }}
-                  className="cursor-pointer group rounded-xl border border-line bg-canvas p-3.5 text-left text-[13px] leading-snug text-ink-soft transition-colors hover:border-brand-200 hover:bg-brand-50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:bg-canvas"
-                >
-                  {question}
-                </button>
-              ))}
+              {(ownCompany ? COMPANY_QUESTIONS : DEMO_QUESTIONS).map(
+                (question) => (
+                  <button
+                    key={question}
+                    type="button"
+                    disabled={isLoading || isAuthLoading}
+                    onClick={() => {
+                      // Signed out or unverified: take the user to the step that unlocks it.
+                      if (canAsk) void handleSend(question)
+                      else if (isAuthenticated) onOpenOtp()
+                      else onOpenAuth()
+                    }}
+                    className="cursor-pointer group rounded-xl border border-line bg-canvas p-3.5 text-left text-[13px] leading-snug text-ink-soft transition-colors hover:border-brand-200 hover:bg-brand-50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:bg-canvas"
+                  >
+                    {question}
+                  </button>
+                ),
+              )}
             </div>
           </div>
         )}

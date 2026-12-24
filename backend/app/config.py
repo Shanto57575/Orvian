@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "Orvian"
     ENVIRONMENT: Literal["development", "test", "production"] = "development"
     DEBUG: bool = False
-    LOG_LEVEL: str = "INFO"
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     APP_HOST: str = "127.0.0.1"
     APP_PORT: int = 8000
     FRONTEND_URL: str = "http://localhost:5173"
@@ -173,7 +173,7 @@ class Settings(BaseSettings):
     LLM_PROVIDERS: str = "anthropic,gemini,groq,openai"
     # Anthropic (Claude) is the primary provider when its key is set; billed per token.
     ANTHROPIC_API_KEY: str | None = None
-    ANTHROPIC_MODEL: str = "claude-opus-5-5"
+    ANTHROPIC_MODEL: str = "claude-opus-5-6"
     # Claude always thinks before answering; effort sets how much (and how many tokens).
     ANTHROPIC_EFFORT: Literal["low", "medium", "high"] = "medium"
     # Claude's output cap. Higher than LLM_MAX_OUTPUT_TOKENS because thinking counts toward
@@ -202,6 +202,11 @@ class Settings(BaseSettings):
     LLM_MAX_OUTPUT_TOKENS: int = Field(default=800, ge=64, le=4000)
     LLM_MAX_INPUT_TOKENS_PER_REQUEST: int = Field(default=16000, ge=1000, le=64000)
     CHAT_RATE_LIMIT: str = "10/minute"
+
+    @field_validator("LOG_LEVEL", mode="before")
+    @classmethod
+    def normalize_log_level(cls, v: object) -> object:
+        return v.strip().upper() if isinstance(v, str) else v
 
     @field_validator("LLM_PROVIDERS")
     @classmethod

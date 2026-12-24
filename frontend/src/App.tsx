@@ -4,6 +4,7 @@ import { LogIn, ShieldCheck } from 'lucide-react'
 import { queryClient } from './lib/queryClient'
 import { AuthProvider } from './context/AuthContext'
 import { useAuth } from './context/useAuth'
+import { useCompany } from './context/useCompany'
 import { LOGIN_TITLE_ID, LoginForm } from './components/auth/LoginForm'
 import { REGISTER_TITLE_ID, RegisterForm } from './components/auth/RegisterForm'
 import { OTP_TITLE_ID, VerifyOtpModal } from './components/auth/VerifyOtpModal'
@@ -24,7 +25,7 @@ const REPO_URL = 'https://github.com/Shanto57575/Orvian'
 const PIPELINE_STEPS: { title: string; body: string }[] = [
   {
     title: 'Agent',
-    body: 'The model (Gemini, then Groq, then OpenAI on rate limits or outages) picks which allowlisted tools to call.',
+    body: 'The AI model picks which allowlisted tools to call. If its provider is down or rate limited, the next one takes over.',
   },
   {
     title: 'Tools',
@@ -70,7 +71,13 @@ function HowItWorks() {
 }
 
 function MainContent() {
-  const { user, isAuthenticated, isLoading, isAuthBusy } = useAuth()
+  const { user, isAuthenticated, isDemo, isLoading, isAuthBusy } = useAuth()
+  const { company } = useCompany()
+  const dataLabel = company?.can_manage
+    ? 'Your private company data'
+    : !isAuthenticated || isDemo || company
+      ? 'Synthetic data only'
+      : null
   const [authView, setAuthView] = useState<'login' | 'register' | 'otp' | null>(
     null,
   )
@@ -130,13 +137,15 @@ function MainContent() {
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-4">
             <OrvianLogo />
-            <span className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted md:inline-flex">
-              <ShieldCheck
-                className="h-3.5 w-3.5 text-emerald-600"
-                aria-hidden
-              />
-              Synthetic data only
-            </span>
+            {dataLabel && (
+              <span className="hidden items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted md:inline-flex">
+                <ShieldCheck
+                  className="h-3.5 w-3.5 text-emerald-600"
+                  aria-hidden
+                />
+                {dataLabel}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -274,7 +283,7 @@ function MainContent() {
 
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 py-6 text-[13px] text-ink-muted sm:flex-row sm:px-6">
-          <p>Orvian. Every record in this demo is synthetic.</p>
+          <p>Orvian. The demo company and its records are synthetic.</p>
           <a
             href={REPO_URL}
             className="cursor-pointer font-semibold text-ink-soft underline-offset-4 hover:text-brand-700 hover:underline"

@@ -44,8 +44,6 @@ _STOPWORDS = frozenset(
         "company",
         "policy",
         "policies",
-        "brightline",
-        "supply",
         "does",
         "can",
         "must",
@@ -78,10 +76,18 @@ def _cosine_distance(a: list[float], b: list[float]) -> float:
     return 1.0 - cosine_sim
 
 
-def _lexical_overlap_boost(query: str, chunk_text: str, section_title: str, doc_key: str) -> float:
+def _lexical_overlap_boost(
+    query: str,
+    chunk_text: str,
+    section_title: str,
+    doc_key: str,
+    ignored: frozenset[str] = frozenset(),
+) -> float:
     """Compute a small deterministic lexical overlap boost [0.0, 0.18] for exact policy terms."""
     q_tokens = {
-        t for t in _QUERY_TOKEN_RE.findall(query.lower()) if t not in _STOPWORDS and len(t) > 1
+        t
+        for t in _QUERY_TOKEN_RE.findall(query.lower())
+        if t not in _STOPWORDS and t not in ignored and len(t) > 1
     }
     if not q_tokens:
         return 0.0
@@ -102,12 +108,20 @@ class DocumentRetrievalService:
         embedder: EmbeddingClient,
         *,
         max_cosine_distance: float = 0.58,
+        question: str | None = None,
+        company_name: str = "",
     ) -> None:
+        """``question`` is the user's own wording, used only if the model's query finds nothing.
+
+        Words of ``company_name`` say nothing about the topic, so they never count as a match.
+        """
         self._session = session
         self._account_id = account_id
         self._embedder = embedder
         self._max_cosine_distance = max_cosine_distance
         self._embedding_tokens_used = 0
+        self._question = (question or "").strip()[:MAX_QUERY_LENGTH]
+        self._ignored_terms = frozenset(_QUERY_TOKEN_RE.findall(company_name.lower()))
 
     @property
     def embedding_tokens_used(self) -> int:
@@ -130,6 +144,26 @@ class DocumentRetrievalService:
         if category is not None and category not in POLICY_CATEGORIES:
             raise DocumentQueryError(f"Invalid category '{category}'.")
 
+        items = await self._search(cleaned_query, category, top_k)
+        if not items and self._question and self._question.lower() != cleaned_query.lower():
+            # Models search with a few keywords ("sales tax rate"), which can sit too far from
+            # the right excerpt. The user's full question is a second chance, in every
+            # category, under the same distance limit.
+            category = None
+            items = await self._search(self._question, None, top_k)
+
+        return DocumentSearchResult(
+            query=cleaned_query,
+            category_filter=category,
+            has_evidence=len(items) > 0,
+            returned=len(items),
+            chunks=items,
+        )
+
+    async def _search(
+        self, cleaned_query: str, category: PolicyCategory | None, top_k: int
+    ) -> list[RetrievedChunkItem]:
+        """The closest excerpts within the distance limit, best first."""
         emb_batch = await self._embedder.embed_texts([cleaned_query])
         self._embedding_tokens_used += emb_batch.total_tokens
         query_vector = emb_batch.vectors[0]
@@ -188,7 +222,11 @@ class DocumentRetrievalService:
         scored: list[tuple[float, float, DocumentChunk, PolicyDocument]] = []
         for chunk_row, doc_row, raw_distance in candidates:
             boost = _lexical_overlap_boost(
-                cleaned_query, chunk_row.content, chunk_row.section_title, doc_row.doc_key
+                cleaned_query,
+                chunk_row.content,
+                chunk_row.section_title,
+                doc_row.doc_key,
+                self._ignored_terms,
             )
             effective_distance = max(0.0, raw_distance - boost)
             if effective_distance <= self._max_cosine_distance:
@@ -198,7 +236,7 @@ class DocumentRetrievalService:
         scored.sort(key=lambda item: (item[0], item[2].chunk_id))
         top_matches = scored[:top_k]
 
-        items = [
+        return [
             RetrievedChunkItem(
                 citation_id=chunk.chunk_id,
                 doc_key=doc.doc_key,
@@ -213,11 +251,3 @@ class DocumentRetrievalService:
             )
             for _dist, sim, chunk, doc in top_matches
         ]
-
-        return DocumentSearchResult(
-            query=cleaned_query,
-            category_filter=category,
-            has_evidence=len(items) > 0,
-            returned=len(items),
-            chunks=items,
-        )

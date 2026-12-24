@@ -1079,7 +1079,7 @@ async def test_resend_otp_cooldown_and_abuse_prevention(
 async def test_rate_limiting_throttling_enabled(
     async_client: AsyncClient,
 ) -> None:
-    """Finding 6: Dedicated test verifying slowapi rate limiter throttles excessive requests."""
+    """Finding 6: Dedicated test verifying the rate limiter throttles excessive requests."""
     from app.main import app
 
     try:

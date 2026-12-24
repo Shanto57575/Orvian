@@ -7,13 +7,13 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import DeterministicEmbeddingClient
+from app.ai.figures import unsupported_figures
 from app.ai.graph import run_chat_graph
 from app.ai.llm import ChatMessage, LLMResponse, TextSink, ToolCallRequest
 from app.ai.orchestrator import (
     REVISION_REQUEST,
     UNGROUNDED_ANSWER,
     run_chat,
-    unsupported_figures,
 )
 from app.ai.streaming import ChatEvent
 from app.ai.tools import ToolExecution, ToolSpec

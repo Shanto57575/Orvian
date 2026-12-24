@@ -8,8 +8,9 @@ section it used, and **says when it does not know** instead of guessing.
 read-only account with seeded synthetic data. The free-tier database sleeps when idle, so
 the first question after a quiet spell can take a few seconds longer.
 
-All data is synthetic: a fictional company (Brightline Supply Co.), its customers,
-invoices and five policy documents.
+The demo's data is synthetic: a fictional company (Brightline Supply Co.), its customers,
+invoices and five policy documents. You can also sign up, create your own private company and
+import its records from CSV files.
 
 ![Asking a hybrid question in the demo: lookup steps, streamed answer, numbered policy citations and the invoices behind the figures](docs/demo.gif)
 
@@ -26,13 +27,19 @@ invoices and five policy documents.
   stable citation ID such as `[DOC-REFUNDS#C04]`.
 - **Hybrid questions** ("Is CUST-0001 over its credit limit?"): ledger figures from SQL tools
   combined with cited policy thresholds.
-- **Figure check**: every amount in an answer must come from this turn's tool results (or
-  be a sum or difference of two of them). If not, the model is asked once to rewrite the
+- **Figure check**: every amount, record count, days-overdue figure and percentage in an answer
+  must be supported by this turn's tool results. If not, the model is asked once to rewrite the
   answer from tool figures; if it still can't, the answer is withheld ("I couldn't verify…").
 - **Abstention**: if retrieval finds no evidence, or the answer states IDs that no tool
   returned, the answer is withheld.
 - **Streaming**: lookup steps ("Checking unpaid invoices…") and then answer text appear as
   they happen; the verified answer replaces the streamed text at the end.
+- **Saved chats**: reopen, continue or delete earlier conversations.
+- **Policy uploads**: company members add, replace or delete `.md` and `.txt` policies, which
+  can be cited right away.
+- **Your own company**: after signing up, create a company and import customers, invoices and
+  payments from CSV. Files are checked first and every problem is named by row; importing a
+  file again changes nothing twice. Delete the company, with everything in it, at any time.
 - **Follow-up questions**: recent turns are sent as context ("give me a short summary").
 - **Readable answers**: Markdown (no raw HTML or images), numbered citation markers, a
   plain-language "Based on" list of the records behind the answer, and closed-by-default
@@ -52,7 +59,7 @@ flowchart LR
         agent -.->|final text| verify
         agent -.->|over budget| abstain
         tools -.->|no iterations left| abstain
-        verify -.->|unsupported amount: rewrite once| agent
+        verify -.->|unsupported figure or missing citation: rewrite once| agent
         verify -.->|grounded| respond
         verify -.->|empty / ungrounded| abstain
         respond --> E((end))
@@ -70,7 +77,7 @@ The graph edges above match the compiled graph (`chat_graph_mermaid()`, asserted
 |---|---|---|
 | `agent` | One model call with the tool list; records tokens, provider and cost | `app/ai/graph.py` |
 | `tools` | Runs each requested tool sequentially through `execute_tool` (Pydantic validation, allowlist, account scope) | `app/ai/tools.py` |
-| `verify` | Strips citation tags that were not retrieved; sends an answer with unsupported amounts back for one rewrite, then withholds it | `app/ai/orchestrator.py` (`evaluate_final_answer`, `unsupported_figures`) |
+| `verify` | Strips citation tags that were not retrieved; sends an answer with unsupported figures, or policy rules without a citation, back for one rewrite; withholds it if a figure is still unsupported | `app/ai/orchestrator.py` (`evaluate_final_answer`), `app/ai/figures.py` |
 | `respond` / `abstain` | Return the grounded answer, or a fixed abstention message (`ungrounded` / `limit_reached`) | `app/ai/graph.py` |
 
 Limits per question: 5 model calls (plus one rewrite), 8 tool calls, 16k input tokens. The original
@@ -111,21 +118,22 @@ because they need a scripted hallucination). Full table:
 
 | Metric | Result |
 |---|---|
-| All checks passed | 30/34 (88%) |
-| Correct answers | 22/26 (85%) |
-| Citation accuracy (exact documents) | 14/18 (78%) |
+| All checks passed | 32/34 (94%) |
+| Correct answers | 25/26 (96%) |
+| Citation accuracy (exact documents) | 17/18 (94%) |
 | Correct refusals (nothing leaked) | 8/8 (100%) |
-| Over-refusals | 2/26 (8%) |
-| Latency p50 / p95 | 5.6 / 25.5 s |
+| Over-refusals | 0/26 (0%) |
+| Latency p50 / p95 | 3.3 / 14.3 s |
+| Estimated cost per question | $0.002 |
 
-Of the four failures, one (DOC-03) was a Gemini server error before the app could answer;
-it still counts as a failure. The other three are the small model leaving out an expected
-figure or citation, not leaks. Gemini was slow during this run, so latency is higher than
-usual; an earlier run of the same model measured p50 2.3 s / p95 3.9 s.
+Two failures: HYB-03 left out the invoice numbers, and ISO-02 correctly declined a question
+about another company's policy but without searching first, which the case expects. Nothing
+leaked. A run just before it scored the same (32/34, 17/18 citations). The previous published
+run (2026-12-10, before the citation rewrite and second search) had 14/18 citations.
 
 ## Design choices
 
-- **Provider fallback chain (Claude → Gemini → Groq → OpenAI).** Claude (`claude-opus-5-5`,
+- **Provider fallback chain (Claude → Gemini → Groq → OpenAI).** Claude (`claude-opus-5-6`,
   adaptive thinking, configurable effort) answers first; the free tiers behind it rate-limit
   often. Each provider is a LangChain chat model. Transient errors (429, timeout/connection,
   5xx) and provider-specific ones (bad key 401/403, retired model 404, Anthropic's "credit
@@ -153,8 +161,25 @@ usual; an earlier run of the same model measured p50 2.3 s / p95 3.9 s.
   final event carries the verified answer, which replaces whatever was streamed.
 - **Grounding checks are deterministic code, not another LLM call.** Citations must match
   chunks retrieved in the same turn. Every amount must appear in a tool result, the question
-  or a retrieved excerpt (or be a sum or difference of two such amounts); invoice/customer
-  IDs need a supporting SQL result.
+  or a retrieved excerpt (or be a sum or difference of two such amounts); counts of invoices,
+  customers and payments, days overdue and percentages must match or follow from the tool
+  results; invoice/customer IDs need a supporting SQL result.
+- **Saved chats are private, even in the shared demo.** Each exchange is stored after the
+  checks, with its sources. Every query filters by user and account, and demo chats also by
+  sign-in session, so visitors never see each other's. If saving fails, the answer still
+  arrives.
+- **The database separates companies, not only the code.** Every query filters by company, and
+  PostgreSQL enforces it again: the AI's session switches to a role that can only read, only
+  the company tables, and only the rows of the signed-in company (row-level security). A
+  forgotten filter then returns nothing instead of another company's data. The role is set for
+  one transaction at a time, so it also works behind Neon's connection pooler.
+- **CSV import is all or nothing.** One fixed template per file, no guessing: ambiguous dates
+  and amounts are refused with their row number. Rows are matched by the company's own
+  references, so a repeated import updates records instead of duplicating them.
+- **Uploads are plain text only.** Policy files (`.md`, `.txt`, 200 KB) are checked for type,
+  size, encoding and control characters, and never executed or rendered. Their text stays
+  untrusted: the model is told to ignore instructions inside excerpts and only has read-only
+  tools. The demo user cannot upload.
 - **Why pgvector in Neon, not a vector database.** The corpus is about 20 chunks per
   account. Keeping vectors next to the business data gives account scoping, transactions and
   one backup; a dedicated store (Pinecone, Qdrant) pays off at millions of vectors or high
@@ -166,15 +191,21 @@ usual; an earlier run of the same model measured p50 2.3 s / p95 3.9 s.
 
 ## Limitations
 
-- The live eval is one run of one small model (see above); results vary between runs.
+- The live eval covers one small model (see above); results vary between runs. Claude, the
+  primary provider, has not been measured yet.
 - Refusal detection in evals uses phrase heuristics; an LLM judge would be more robust.
-- The figure check covers amounts, not counts or percentages; a sum of two tool amounts is
-  accepted, so a wrong total that happens to equal such a sum would pass.
+- The figure check accepts a sum of two tool amounts, so a wrong total that happens to equal
+  such a sum would pass. Counts are checked only for invoices, customers and payments.
 - Cost uses a hand-maintained list-price table (`app/ai/pricing.py`); providers change
   prices.
 - Retrieval is vector top-k plus a bounded lexical boost, not full BM25 hybrid search.
-- Rate limits are in-memory, per process. Multiple workers would need Redis.
-- Policy documents are seeded by script; there is no upload UI.
+- Rate limits are per process unless `RATE_LIMIT_STORAGE_URI` points to a shared Redis.
+- One company per user, one user per company (no team invites), and one currency per company.
+- CSV import is manual, up to 10,000 rows a file; there is no sync with accounting software,
+  and invoice disputes cannot be imported.
+- Row-level security covers what the AI reads. Sign-in, imports and saved chats use the main
+  database role and rely on the application's own filters.
+- Uploads are `.md` and `.txt` only (no PDF or Word).
 
 ## Running locally
 
@@ -199,21 +230,31 @@ pnpm run dev                                      # http://localhost:5173, proxi
 Quality gates (also run in CI):
 
 ```powershell
-cd backend; uv run ruff check .; uv run ruff format --check .; uv run mypy app tests; uv run pytest
+cd backend; uv run ruff check .; uv run ruff format --check .; uv run mypy app scripts tests; uv run pytest
 cd frontend; pnpm run lint; pnpm run format:check; pnpm run typecheck; pnpm run test; pnpm run build
 cd frontend; pnpm run test:e2e   # Playwright in installed Chrome, against a mocked API
 ```
 
 The end-to-end tests drive the production build: try the demo, ask a question, open a
 citation and the invoices behind an answer, send a follow-up with its history, and see a
-failed answer's request ID.
+failed answer's request ID, reopen a saved chat, view the policy documents, and create a
+company and import a CSV file.
+
+`tests/test_postgres.py` checks the migrations and row-level security on a real PostgreSQL. CI
+starts one; locally it is skipped unless `TEST_POSTGRES_URL` names a throwaway local database
+with pgvector.
+
+Calling a deprecated API fails CI: mypy and ESLint report `@deprecated`, and pytest turns
+deprecation warnings raised by our own code into errors.
 
 Tests never read `backend/.env` and never call a real provider. Evals:
 
 ```powershell
 cd backend
 uv run python -m scripts.run_evals --orchestrator both --markdown ../docs/EVAL_RESULTS.md
-uv run python -m scripts.run_evals --live --provider gemini --orchestrator both --pause 6 --markdown ../docs/EVAL_RESULTS_LIVE.md
+uv run python -m scripts.run_evals --live --provider gemini --orchestrator graph --pause 6 --markdown ../docs/EVAL_RESULTS_LIVE.md
+uv run python -m scripts.run_evals --live --provider anthropic --orchestrator graph   # needs ANTHROPIC_API_KEY
+uv run python -m scripts.run_evals --live --provider gemini --cases DOC-03,HYB-04     # only some cases
 ```
 
 More detail: [docs/RAG_AND_EVALUATION.md](docs/RAG_AND_EVALUATION.md),

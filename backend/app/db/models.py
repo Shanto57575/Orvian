@@ -21,6 +21,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -173,14 +174,14 @@ class EmailOutbox(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     recipient: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     subject: Mapped[str] = mapped_column(String(255), nullable=False)
-    body_text: Mapped[str] = mapped_column(String, nullable=False)
-    body_html: Mapped[str | None] = mapped_column(String, nullable=True)
+    body_text: Mapped[str] = mapped_column(Text, nullable=False)
+    body_html: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(20), default="pending", nullable=False, index=True
     )  # "pending", "sent", "failed"
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_retries: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
-    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -190,14 +191,14 @@ class EmailOutbox(Base):
 
 
 # ====================================================================
-# Tenant business data (synthetic demo data only)
+# Tenant business data (seeded synthetic data for the demo, or imported from CSV)
 # ====================================================================
 INVOICE_STATUSES = ("open", "paid", "void")
 PAYMENT_METHODS = ("bank_transfer", "card", "ach", "check")
 
 
 class Customer(Base):
-    """Synthetic customer record owned by an account."""
+    """Customer record owned by an account."""
 
     __tablename__ = "customers"
     __table_args__ = (
@@ -236,7 +237,7 @@ DISPUTE_REASONS = (
 
 
 class Invoice(Base):
-    """Synthetic invoice. Monetary amounts are integer minor units (cents)."""
+    """Invoice. Monetary amounts are integer minor units (cents)."""
 
     __tablename__ = "invoices"
     __table_args__ = (
@@ -295,7 +296,7 @@ class Invoice(Base):
 
 
 class Payment(Base):
-    """Synthetic payment applied to a single invoice. Amount in integer cents."""
+    """Payment applied to a single invoice. Amount in integer cents."""
 
     __tablename__ = "payments"
     __table_args__ = (
@@ -305,6 +306,7 @@ class Payment(Base):
             name="fk_payments_account_invoice",
             ondelete="CASCADE",
         ),
+        UniqueConstraint("account_id", "external_ref", name="uq_payments_account_ref"),
         CheckConstraint("amount_cents > 0", name="ck_payments_amount_positive"),
         CheckConstraint(
             "method IN ('bank_transfer', 'card', 'ach', 'check')", name="ck_payments_method"
@@ -320,6 +322,8 @@ class Payment(Base):
         nullable=False,
     )
     invoice_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    # The company's own payment reference, so importing a file again finds the same payment.
+    external_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
     amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     paid_on: Mapped[date] = mapped_column(Date, nullable=False)
     method: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -403,6 +407,12 @@ class DocumentChunk(Base):
         CheckConstraint("page_number >= 1", name="ck_doc_chunks_page_pos"),
         CheckConstraint("token_count > 0", name="ck_doc_chunks_tokens_pos"),
         Index("ix_doc_chunks_account_doc", "account_id", "document_id"),
+        Index(
+            "ix_doc_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ).ddl_if(dialect="postgresql"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -429,4 +439,64 @@ class DocumentChunk(Base):
         primaryjoin="and_(DocumentChunk.document_id == PolicyDocument.id, "
         "DocumentChunk.account_id == PolicyDocument.account_id)",
         foreign_keys="[DocumentChunk.document_id, DocumentChunk.account_id]",
+    )
+
+
+# ====================================================================
+# Saved chat history
+# ====================================================================
+class Conversation(Base):
+    """One saved chat. Private to its user and, for the shared demo user, to one session."""
+
+    __tablename__ = "conversations"
+    __table_args__ = (Index("ix_conversations_user_updated", "user_id", "updated_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    # Set only for the demo user, which many visitors share.
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("user_sessions.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+
+class ConversationMessage(Base):
+    """A question, or an answer with the sources and usage it was given with."""
+
+    __tablename__ = "conversation_messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "position", name="uq_conv_messages_position"),
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_conv_messages_role"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(10), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    response: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
     )

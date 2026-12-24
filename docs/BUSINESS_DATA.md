@@ -16,7 +16,7 @@ User -> /api/v1/chat (FastAPI)
           |
           +--> Auth Guards: require_verified_user, validate_csrf, rate limiter
           +--> Safe Check: account_id is None -> returns no_data immediately
-          +--> Read-Only DB Session: SET TRANSACTION READ ONLY (PostgreSQL)
+          +--> Restricted DB Session: READ ONLY, role orvian_reader, row-level security (PostgreSQL)
           +--> Orchestrator (run_chat):
                  |
                  +--> OpenAIChatClient (gpt-4o-mini, temp=0, strict=True)
@@ -72,19 +72,65 @@ section with model, response time, tokens, cost and request ID.
 
 - **`accounts`**: Tenant boundary (`id`, `name`, `slug`, `is_demo`, `currency`, `created_at`).
 - **`users`**: Added nullable `account_id` foreign key with `ON DELETE SET NULL`. Users without an account are safely served empty answers without LLM invocation.
-- **`customers`**: Synthetic accounts-receivable customers (`external_ref`, `name`, `email`, `industry`, `country`, `segment`).
+- **`customers`**: Accounts-receivable customers (`external_ref`, `name`, `email`, `industry`, `country`, `segment`).
   - Constraint: `UNIQUE(account_id, external_ref)` and `UNIQUE(account_id, id)`.
 - **`invoices`**: Accounts-receivable invoices (`invoice_number`, `issue_date`, `due_date`, `currency`, `subtotal_cents`, `tax_cents`, `total_cents`, `status`, `disputed_on`, `dispute_reason`).
   - Constraint: Composite foreign key `FOREIGN KEY(account_id, customer_id) REFERENCES customers(account_id, id)` ensures cross-tenant invoice linkage is rejected at the database level.
   - Checks: `subtotal_cents >= 0`, `tax_cents >= 0`, `total_cents = subtotal_cents + tax_cents`, `due_date >= issue_date`, `status IN ('open', 'paid', 'void')`; `disputed_on` and `dispute_reason` are set together, `disputed_on >= issue_date`, `dispute_reason IN ('pricing', 'duplicate_billing', 'tax_error', 'short_shipment', 'damaged_goods')` (migration 0006).
   - A dispute is a flag on the invoice, not a status: a disputed invoice is still unpaid, so it stays in outstanding balances and aging.
-- **`payments`**: Applied cash payments (`amount_cents`, `paid_on`, `method`).
+- **`payments`**: Applied cash payments (`amount_cents`, `paid_on`, `method`, and for imported ones `external_ref`, unique per account; migration 0008).
   - Constraint: Composite foreign key `FOREIGN KEY(account_id, invoice_id) REFERENCES invoices(account_id, id)`.
   - Checks: `amount_cents > 0`, `method IN ('bank_transfer', 'card', 'ach', 'check')`.
 - **`policy_documents`**: Account-scoped company policy documents (`doc_key`, `title`, `category`, `version`, `effective_date`, `filename`, `checksum_sha256`).
   - Constraint: `UNIQUE(account_id, doc_key)` and `UNIQUE(account_id, id)`.
 - **`document_chunks`**: Section-level chunks with pgvector embeddings (`chunk_id`, `chunk_index`, `section_title`, `page_number`, `content`, `token_count`, `embedding VECTOR(1536)`).
   - Constraint: Composite foreign key `FOREIGN KEY(account_id, document_id) REFERENCES policy_documents(account_id, id)` and `HNSW (embedding vector_cosine_ops)` index.
+- **`conversations`**, **`conversation_messages`**: Saved chats (migration 0007). `conversations` belongs to a user and account, and for the shared demo user also to a sign-in session (`session_id`). Messages keep the question, the answer and the full response as JSON (sources, usage, date). Deleted with their user, account or demo session; at most 100 conversations per owner.
+
+## Row-level security (migration 0008)
+
+The session that serves the AI tools (`restrict_to_reader` in `app/db/session.py`) starts every
+transaction with three settings that end with it:
+
+1. `SET TRANSACTION READ ONLY`
+2. `SET LOCAL ROLE orvian_reader`: a role without login that may only `SELECT` from `accounts`,
+   `customers`, `invoices`, `payments`, `policy_documents` and `document_chunks`. It cannot read
+   users, sessions or chats.
+3. `app.account_id`: the signed-in user's company. Policies on those tables show the role only
+   that company's rows, and none while it is not set.
+
+The other sessions use the table owner, which these policies do not restrict. The runtime
+connection must therefore be the role that ran the migrations (it owns the tables and is a
+member of `orvian_reader`), as with Neon's two connection strings for one role. A new table
+that AI tools read needs a grant and a policy in its migration.
+
+## Self-service company and CSV import
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/company` | The user's company with record counts, or `null` |
+| `POST /api/v1/company` | Create it (`name`, `currency`); one per user |
+| `POST /api/v1/company/import` | Check up to three files; with `save=true` and no problems, store them |
+| `POST /api/v1/company/delete` | Delete it with its records, documents and chats (`name` must match) |
+
+The demo company cannot be changed through these. Files are UTF-8 CSV, at most 1 MB and 10,000
+rows each; a company holds at most 50,000 records per table. The first row names the columns:
+
+| File | Required | Optional |
+|---|---|---|
+| customers | `customer_ref`, `name` | `industry`, `country` (two letters), `segment` |
+| invoices | `invoice_number`, `customer_ref`, `issue_date`, `due_date`, `total` | `tax` (part of `total`), `status` (`open`, `paid`, `void`), `currency` |
+| payments | `payment_ref`, `invoice_number`, `amount`, `paid_on`, `method` | `currency` |
+
+- Dates are `YYYY-MM-DD`. Templates are in `frontend/public/templates/`.
+- One problem anywhere stops the whole import; the report gives file, row and column.
+- Rows match saved records by `customer_ref`, `invoice_number` and `payment_ref`, so importing
+  a file again updates records. Records missing from a file are kept.
+- An open invoice whose payments cover its total becomes `paid`. Payments above the total, or on
+  a void invoice, are refused.
+- Customer emails and other extra columns are not stored; the report lists ignored columns.
+- Customer names, amounts and document text go to the configured AI providers when questions are
+  answered. The app says so where a company is created and records are imported.
 
 ## Synthetic Data & Document Seeding
 
@@ -126,8 +172,8 @@ uv run python -m scripts.seed_documents
 ## Safety & Invariants
 
 1. **No Model SQL**: The model cannot provide SQL queries, table names, or raw filters. Every report is executed through precompiled SQLAlchemy expressions.
-2. **Account Isolation**: `account_id` is supplied exclusively by the authenticated user's session and injected into `BusinessDataService` and `DocumentRetrievalService`. AI tool arguments forbid `account_id`.
+2. **Account Isolation**: `account_id` is supplied exclusively by the authenticated user's session and injected into `BusinessDataService` and `DocumentRetrievalService`. AI tool arguments forbid `account_id`. PostgreSQL row-level security enforces the same rule underneath.
 3. **Integer Cents**: All money columns and calculations use exact integer cents to eliminate floating-point inaccuracies. Formatted as `Decimal` strings in API outputs.
 4. **Bounded Iterations & Tokens**: Orchestration caps at `LLM_MAX_TOOL_ITERATIONS=5`, `LLM_MAX_TOOL_CALLS=8`, and `LLM_MAX_INPUT_TOKENS_PER_REQUEST=16000`.
-5. **Anti-Hallucination & Citation Verification**: Any answer claiming account-specific monetary figures or invoice/customer IDs without executing SQL tools is replaced with a safe refusal, and any citation tag not present in the turn's retrieved chunks is stripped.
+5. **Anti-Hallucination & Citation Verification**: Any answer claiming account-specific monetary figures or invoice/customer IDs without executing SQL tools is replaced with a safe refusal, amounts, record counts, days overdue and percentages must be supported by the tool results (`app/ai/figures.py`), and any citation tag not present in the turn's retrieved chunks is stripped.
 6. **Production Protection**: Both seed scripts refuse execution if `ENVIRONMENT=production`.

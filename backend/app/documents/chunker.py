@@ -18,6 +18,7 @@ _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 _PAGE_MARKER_RE = re.compile(r"^\s*<!--\s*page:\s*(\d+)\s*-->\s*$", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 MAX_CHUNK_WORDS = 260
+MAX_SECTION_TITLE_CHARS = 200  # document_chunks.section_title
 
 
 class DocumentParseError(ValueError):
@@ -28,6 +29,18 @@ def estimate_token_count(text: str) -> int:
     """Approximate token count (1.3 tokens per whitespace word, minimum 1)."""
     words = len(text.split())
     return max(1, round(words * 1.3))
+
+
+def has_frontmatter(text: str) -> bool:
+    return _FRONTMATTER_RE.match(text.replace("\r\n", "\n").strip()) is not None
+
+
+def _split_long_paragraph(paragraph: str) -> list[str]:
+    """Break a paragraph too big for one chunk at word boundaries (uploads may be one block)."""
+    words = paragraph.split()
+    if len(words) <= MAX_CHUNK_WORDS:
+        return [paragraph]
+    return [" ".join(words[i : i + MAX_CHUNK_WORDS]) for i in range(0, len(words), MAX_CHUNK_WORDS)]
 
 
 def parse_policy_markdown(raw_text: str, filename: str) -> ParsedPolicyDocument:
@@ -95,7 +108,7 @@ def parse_policy_markdown(raw_text: str, filename: str) -> ParsedPolicyDocument:
         heading_match = _HEADING_RE.match(line)
         if heading_match:
             _flush_section()
-            current_section = heading_match.group(1).strip()
+            current_section = heading_match.group(1).strip()[:MAX_SECTION_TITLE_CHARS]
             continue
 
         current_lines.append(line)
@@ -132,7 +145,7 @@ def parse_policy_markdown(raw_text: str, filename: str) -> ParsedPolicyDocument:
             )
             chunk_idx += 1
 
-        for para in paragraphs:
+        for para in (part for p in paragraphs for part in _split_long_paragraph(p)):
             clean_para = para.strip()
             if not clean_para:
                 continue

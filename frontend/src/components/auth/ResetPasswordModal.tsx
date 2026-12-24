@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { KeyRound, LogIn } from 'lucide-react'
 import { authApi } from '../../api/auth'
 import { Alert } from '../ui/Alert'
@@ -25,7 +25,7 @@ export function ResetPasswordModal({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isDone, setIsDone] = useState(false)
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault()
     if (isSubmitting) return
     setError(null)

@@ -291,7 +291,7 @@ def _render_verification_html(
         <div class="fallback">{verify_url}</div>
       </div>
       <div class="footer">
-        <p style="margin: 0 0 6px;">&copy; 2026 Orvian &middot; Synthetic Data Assistant</p>
+        <p style="margin: 0 0 6px;">&copy; 2026 Orvian &middot; Business Data Assistant</p>
         <p style="margin: 0;">If you did not create an account, you can disregard this email.</p>
       </div>
     </div>
@@ -379,7 +379,7 @@ def _render_password_reset_html(reset_url: str, expire_minutes: int) -> str:
         <div class="fallback">{reset_url}</div>
       </div>
       <div class="footer">
-        <p style="margin: 0 0 6px;">&copy; 2026 Orvian &middot; Synthetic Data Assistant</p>
+        <p style="margin: 0 0 6px;">&copy; 2026 Orvian &middot; Business Data Assistant</p>
         <p style="margin: 0;">If you did not request a reset, you can disregard this email.</p>
       </div>
     </div>

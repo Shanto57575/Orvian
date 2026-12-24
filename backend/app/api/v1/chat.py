@@ -17,16 +17,19 @@ from app.ai.embeddings import EmbeddingClient, build_embedding_client
 from app.ai.llm import LLMClient, LLMError
 from app.ai.orchestrator import NO_ACCOUNT_ANSWER
 from app.ai.pricing import embedding_cost_usd
+from app.ai.prompts import CompanyContext
 from app.ai.providers import build_fallback_client
 from app.ai.runners import get_chat_runner
 from app.ai.streaming import ChatEvent, ChatEventSink
+from app.api.v1.conversations import get_conversation_service
 from app.auth.demo import business_as_of
 from app.auth.dependencies import require_verified_user, validate_csrf
 from app.auth.limiter import limiter
 from app.business.service import BusinessDataService
 from app.config import get_settings
-from app.db.models import User
-from app.db.session import get_read_only_db_session
+from app.conversations.service import ConversationService
+from app.db.models import Account, User
+from app.db.session import get_read_only_db_session, scope_to_account
 from app.documents.service import DocumentRetrievalService
 from app.schemas.chat import ChatRequest, ChatResponse, ChatUsage, ToolCallTrace
 
@@ -88,17 +91,22 @@ async def _answer(
     embedder: EmbeddingClient,
     as_of: date,
     correlation_id: str,
+    conversations: ConversationService,
     events: ChatEventSink | None = None,
 ) -> ChatResponse:
     """Run the orchestrator for one question. ``LLMError`` and other failures propagate."""
     assert user.account_id is not None
-    as_of = await business_as_of(db, user.account_id, as_of, settings.DEMO_AS_OF_DATE)
+    await scope_to_account(db, user.account_id)
+    account = await db.get_one(Account, user.account_id)
+    as_of = business_as_of(account, as_of, settings.DEMO_AS_OF_DATE)
     service = BusinessDataService(db, user.account_id, as_of)
     document_service = DocumentRetrievalService(
         db,
         user.account_id,
         embedder,
         max_cosine_distance=settings.RAG_MAX_COSINE_DISTANCE,
+        question=data.message,
+        company_name=account.name,
     )
     started = time.perf_counter()
     outcome = await get_chat_runner(settings.ORCHESTRATOR)(
@@ -111,6 +119,7 @@ async def _answer(
         max_tool_calls=settings.LLM_MAX_TOOL_CALLS,
         max_input_tokens=settings.LLM_MAX_INPUT_TOKENS_PER_REQUEST,
         history=[turn.model_dump() for turn in data.history],
+        company=CompanyContext(name=account.name, is_demo=account.is_demo),
         events=events,
     )
 
@@ -145,7 +154,7 @@ async def _answer(
         },
     )
 
-    return ChatResponse(
+    result = ChatResponse(
         answer=outcome.answer,
         status=outcome.status,
         as_of=as_of,
@@ -171,6 +180,10 @@ async def _answer(
         ),
         correlation_id=correlation_id,
     )
+    result.conversation_id = await conversations.record_turn(
+        data.conversation_id, data.message, result
+    )
+    return result
 
 
 def _no_account_response(as_of: date, correlation_id: str) -> ChatResponse:
@@ -182,8 +195,11 @@ def _no_account_response(as_of: date, correlation_id: str) -> ChatResponse:
     )
 
 
-@router.post("", response_model=ChatResponse, dependencies=[Depends(validate_csrf)])
-@limiter.limit(settings.CHAT_RATE_LIMIT)
+@router.post(
+    "",
+    response_model=ChatResponse,
+    dependencies=[Depends(limiter.limit(settings.CHAT_RATE_LIMIT)), Depends(validate_csrf)],
+)
 async def chat(
     request: Request,
     response: Response,
@@ -193,6 +209,7 @@ async def chat(
     llm: LLMClient | None = Depends(get_llm_client),
     embedder: EmbeddingClient = Depends(get_embedding_client),
     as_of: date = Depends(get_as_of_date),
+    conversations: ConversationService = Depends(get_conversation_service),
 ) -> ChatResponse:
     """Answer a business question using only approved, account-scoped read-only tools."""
     correlation_id = _correlation_id(request)
@@ -212,6 +229,7 @@ async def chat(
             embedder=embedder,
             as_of=as_of,
             correlation_id=correlation_id,
+            conversations=conversations,
         )
     except LLMError as exc:
         logger.warning(
@@ -237,8 +255,10 @@ def _sse(event: ChatEvent) -> bytes:
     return f"data: {json.dumps(event, separators=(',', ':'), default=str)}\n\n".encode()
 
 
-@router.post("/stream", dependencies=[Depends(validate_csrf)])
-@limiter.limit(settings.CHAT_RATE_LIMIT)
+@router.post(
+    "/stream",
+    dependencies=[Depends(limiter.limit(settings.CHAT_RATE_LIMIT)), Depends(validate_csrf)],
+)
 async def chat_stream(
     request: Request,
     data: ChatRequest,
@@ -247,6 +267,7 @@ async def chat_stream(
     llm: LLMClient | None = Depends(get_llm_client),
     embedder: EmbeddingClient = Depends(get_embedding_client),
     as_of: date = Depends(get_as_of_date),
+    conversations: ConversationService = Depends(get_conversation_service),
 ) -> Response:
     """Same answer as ``POST /chat``, sent as Server-Sent Events while it is produced.
 
@@ -283,6 +304,7 @@ async def chat_stream(
                 embedder=embedder,
                 as_of=as_of,
                 correlation_id=correlation_id,
+                conversations=conversations,
                 events=queue.put,
             )
             await queue.put({"type": "final", "response": result.model_dump(mode="json")})

@@ -17,7 +17,7 @@ dependencies = [
     "authlib>=1.3.2",
     "pyjwt[crypto]>=2.9.0",
     "itsdangerous>=2.2.0",
-    "slowapi>=0.1.9",
+    "limits>=5.8.0",
     "python-multipart>=0.0.18",
     "httpx>=0.28.0",
     "httpx2>=2.16.0",
@@ -81,13 +81,14 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 warn_return_any = true
 no_implicit_reexport = true
+# Calling anything marked @deprecated is an error, so deprecated APIs cannot come back.
+enable_error_code = ["deprecated"]
 plugins = []
 
 [[tool.mypy.overrides]]
 module = [
     "pgvector.*",
     "authlib.*",
-    "slowapi.*",
     "itsdangerous.*",
     "pwdlib.*",
     "mako.*",
@@ -99,6 +100,11 @@ minversion = "8.0"
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Deprecations only announced at run time fail the test when our own code causes them.
+filterwarnings = [
+    'error::DeprecationWarning:(app|scripts|tests)\.',
+    'error::PendingDeprecationWarning:(app|scripts|tests)\.',
+]
 
 [dependency-groups]
 dev = [

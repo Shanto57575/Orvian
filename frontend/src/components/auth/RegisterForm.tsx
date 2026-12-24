@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { Mail, User as UserIcon, UserPlus } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
 import { Alert } from '../ui/Alert'
@@ -27,7 +27,7 @@ export function RegisterForm({
 
   const busy = isSubmitting || isAuthBusy
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault()
     if (busy) return
     setError(null)

@@ -19,7 +19,7 @@ function numberCitations(text: string, citationIds: string[]): string {
   })
 }
 
-interface AnswerMarkdownProps {
+export interface AnswerMarkdownProps {
   text: string
   citationIds?: string[]
   onCitation?: (citationId: string) => void
